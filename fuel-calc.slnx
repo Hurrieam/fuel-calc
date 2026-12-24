@@ -4,4 +4,5 @@
     <Platform Name="x86" />
   </Configurations>
   <Project Path="fuel-calc/fuel-calc.vcxproj" Id="39897025-bf8b-4e76-b85e-23abba3af8c9" />
+  <Project Path="fuel-calc/csv_import_tests.vcxproj" Id="56F52FD4-30BF-4A74-96FD-C03D05A4B43B" />
 </Solution>

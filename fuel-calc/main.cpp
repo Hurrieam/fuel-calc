@@ -1,6 +1,4 @@
 //油耗计算程序 - 无中文字符串版本
-#define UNICODE
-#define _UNICODE
 #include <windows.h>
 #include <commdlg.h>
 #include <commctrl.h>
@@ -9,6 +7,7 @@
 
 #pragma comment(lib, "comctl32.lib")
 #pragma comment(lib, "comdlg32.lib")
+#pragma comment(lib, "shell32.lib")
 
 // 控件ID
 #define ID_BTN_IMPORT 1001
@@ -16,15 +15,15 @@
 #define ID_EDIT_PATH  1003
 #define ID_LIST_DATA  1004
 #define ID_STATIC_RESULT 1005
+#define ID_BTN_OPEN_FOLDER 1006
 // 将数据类型与逻辑拆到单独文件
 #include "fuel.h"
 
 // 全局变量（在此定义，fuel.h 中为 extern 声明）
-HWND g_hWnd, g_hEditPath, g_hListData, g_hStaticResult;
+HWND g_hWnd, g_hEditPath, g_hListData, g_hStaticResult, g_hBtnOpenFolder;
 WCHAR g_szFilePath[MAX_PATH] = { 0 };
 
-FuelRecord* g_records = NULL;
-int g_recordCount = 0;
+std::vector<FuelRecord> g_records;
 
 // 窗口过程声明
 LRESULT CALLBACK WndProc(HWND, UINT, WPARAM, LPARAM);
@@ -50,7 +49,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 
     // 创建窗口
     g_hWnd = CreateWindowEx(0, L"FuelCalculatorClass", L"Fuel Consumption Calculator", WS_OVERLAPPEDWINDOW,
-        CW_USEDEFAULT, CW_USEDEFAULT, 600, 500, NULL, NULL, hInstance, NULL);
+        CW_USEDEFAULT, CW_USEDEFAULT, 800, 500, NULL, NULL, hInstance, NULL);
 
     if (!g_hWnd) return 0;
 
@@ -78,24 +77,26 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
         // 创建编辑框显示路径
         g_hEditPath = CreateWindow(L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_BORDER | ES_READONLY,
-            120, 10, 350, 25, hWnd, (HMENU)ID_EDIT_PATH, GetModuleHandle(NULL), NULL);
+            120, 10, 380, 25, hWnd, (HMENU)ID_EDIT_PATH, GetModuleHandle(NULL), NULL);
 
-        // 创建"导入CSV"按钮
+        // 创建导入和打开文件夹按钮
         CreateWindow(L"BUTTON", L"Import CSV", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-            480, 10, 100, 25, hWnd, (HMENU)ID_BTN_IMPORT, GetModuleHandle(NULL), NULL);
+            510, 10, 100, 25, hWnd, (HMENU)ID_BTN_IMPORT, GetModuleHandle(NULL), NULL);
+        g_hBtnOpenFolder = CreateWindow(L"BUTTON", L"Open CSV Folder", WS_CHILD | WS_VISIBLE | WS_DISABLED | BS_PUSHBUTTON,
+            620, 10, 160, 25, hWnd, (HMENU)ID_BTN_OPEN_FOLDER, GetModuleHandle(NULL), NULL);
 
         // 创建ListView显示数据
         g_hListData = CreateWindow(WC_LISTVIEW, L"", WS_CHILD | WS_VISIBLE | LVS_REPORT | LVS_SINGLESEL,
-            10, 50, 560, 300, hWnd, (HMENU)ID_LIST_DATA, GetModuleHandle(NULL), NULL);
+            10, 50, 770, 300, hWnd, (HMENU)ID_LIST_DATA, GetModuleHandle(NULL), NULL);
 
         // 设置ListView列
         LVCOLUMN lvc;
         lvc.mask = LVCF_TEXT | LVCF_WIDTH;
         lvc.pszText = (LPWSTR)L"Mileage(km)";
-        lvc.cx = 200;
+        lvc.cx = 370;
         ListView_InsertColumn(g_hListData, 0, &lvc);
         lvc.pszText = (LPWSTR)L"Amount(Yuan)";
-        lvc.cx = 200;
+        lvc.cx = 370;
         ListView_InsertColumn(g_hListData, 1, &lvc);
 
         // 创建"计算油耗"按钮
@@ -104,7 +105,7 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
         // 创建结果显示区域
         g_hStaticResult = CreateWindow(L"STATIC", L"Average: Not calculated", WS_CHILD | WS_VISIBLE | SS_CENTER,
-            150, 370, 400, 30, hWnd, (HMENU)ID_STATIC_RESULT, GetModuleHandle(NULL), NULL);
+            150, 370, 620, 30, hWnd, (HMENU)ID_STATIC_RESULT, GetModuleHandle(NULL), NULL);
         // 设置字体稍大
         HFONT hFont = CreateFont(16, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
             DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
@@ -117,6 +118,9 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         switch (LOWORD(wParam)) {
         case ID_BTN_IMPORT:
             ImportCSV(hWnd);
+            break;
+        case ID_BTN_OPEN_FOLDER:
+            OpenCsvFolder(hWnd);
             break;
         case ID_BTN_CALC:
             CalculateAvg(hWnd);

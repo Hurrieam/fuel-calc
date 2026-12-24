@@ -29,6 +29,25 @@
     <None Include="..\readme.md">
       <Filter>资源文件</Filter>
     </None>
+    <None Include="csv_import_tests.vcxproj" />
+    <None Include="..\test.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\test-big-numbers.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\test-fullwidth.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\test-large-numbers.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\test-semicolon.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\test-tab.csv">
+      <Filter>资源文件</Filter>
+    </None>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="fuel.h">

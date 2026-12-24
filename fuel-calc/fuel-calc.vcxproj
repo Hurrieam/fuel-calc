@@ -79,7 +79,7 @@
       <LanguageStandard>stdcpp20</LanguageStandard>
     </ClCompile>
     <Link>
-      <SubSystem>Console</SubSystem>
+      <SubSystem>Windows</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
     </Link>
     <Manifest>
@@ -97,7 +97,7 @@
       <LanguageStandard>stdcpp20</LanguageStandard>
     </ClCompile>
     <Link>
-      <SubSystem>Console</SubSystem>
+      <SubSystem>Windows</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
     </Link>
     <Manifest>
@@ -131,7 +131,7 @@
       <LanguageStandard>stdcpp20</LanguageStandard>
     </ClCompile>
     <Link>
-      <SubSystem>Console</SubSystem>
+      <SubSystem>Windows</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
     </Link>
     <Manifest>
@@ -145,6 +145,13 @@
   <ItemGroup>
     <None Include="..\1.csv" />
     <None Include="..\readme.md" />
+    <None Include="..\test-big-numbers.csv" />
+    <None Include="..\test-fullwidth.csv" />
+    <None Include="..\test-large-numbers.csv" />
+    <None Include="..\test-semicolon.csv" />
+    <None Include="..\test-tab.csv" />
+    <None Include="..\test.csv" />
+    <None Include="csv_import_tests.vcxproj" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="fuel.h" />
