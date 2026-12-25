@@ -32,7 +32,7 @@ g++ -mwindows -o FuelCalculator.exe main.cpp fuel.cpp -lcomctl32 -lcomdlg32 -lsh
 
 ## How to Use
 
-1. Launch `FuelCalculator.exe`
+1. Launch `FuelCalculator.exe` and resize the window as needed; the path controls, data list, columns, and result area adapt to the available space
 2. Click **Import CSV** and select a CSV file with the following format. After a successful import, click **Open CSV Folder** to open the selected file's containing folder:
    - Two columns: `mileage (km)`, `amount (Yuan)`
    - Columns separated by commas
@@ -41,8 +41,7 @@ g++ -mwindows -o FuelCalculator.exe main.cpp fuel.cpp -lcomctl32 -lcomdlg32 -lsh
      120.5,80.0
      95.3,65.5
      ```
-3. The imported records will appear in the table.
-4. Click **Calculate Avg** to see the average cost per kilometer.
+3. The imported records will appear in the table, and the average cost per kilometer will be calculated automatically.
 
 ## CSV Format Rules
 
@@ -68,9 +67,8 @@ g++ -mwindows -o FuelCalculator.exe main.cpp fuel.cpp -lcomctl32 -lcomdlg32 -lsh
 | CSV File Path     | Displays the selected file path        |
 | Import CSV        | Opens file dialog and loads data       |
 | Open CSV Folder   | Opens the selected CSV's containing folder and highlights the file after import |
-| List View         | Shows mileage and amount per record to four significant digits; large/small values use rounded scientific notation with superscript exponents |
-| Calculate Avg     | Computes average Yuan/km and displays numeric results to four significant digits               |
-| Result Label      | Shows the calculation result           |
+| List View         | Resizes with the window; its two columns expand evenly and show values to four significant digits |
+| Result Label      | Automatically shows the calculated average and totals to four significant digits; expands with the window |
 
 ## Notes
 

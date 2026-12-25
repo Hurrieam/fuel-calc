@@ -234,15 +234,32 @@ public:
 		std::wstring leftShift, rightShift;
 		if (!SubtractNonnegativeInteger(commonScale, scale_, leftShift) ||
 			!SubtractNonnegativeInteger(commonScale, other.scale_, rightShift)) return false;
-		auto fits = [maxDigits](size_t first, size_t second, const std::wstring& shift) {
+		auto fits = [maxDigits](size_t first, size_t second, bool secondIsOne, const std::wstring& shift) {
 			if (CompareMagnitude(shift, std::to_wstring(maxDigits)) > 0) return false;
 			size_t shiftSize = 0;
-			if (!UnsignedIntegerToSize(shift, shiftSize) || first > maxDigits || second > maxDigits - first) return false;
-			return shiftSize <= maxDigits - first - second;
+			if (!UnsignedIntegerToSize(shift, shiftSize) || first > maxDigits) return false;
+			if (!secondIsOne && (second > maxDigits || first > maxDigits - second)) return false;
+			const size_t productDigits = secondIsOne ? first : first + second;
+			return shiftSize <= maxDigits - productDigits;
 		};
-		return fits(digits_.size(), other.denominator_.size(), leftShift) &&
-			fits(other.digits_.size(), denominator_.size(), rightShift) &&
-			denominator_.size() <= maxDigits - other.denominator_.size();
+		const bool denominatorsFit = denominator_ == L"1" || other.denominator_ == L"1"
+			? (std::max)(denominator_.size(), other.denominator_.size()) <= maxDigits
+			: denominator_.size() <= maxDigits - other.denominator_.size();
+		return fits(digits_.size(), other.denominator_.size(), other.denominator_ == L"1", leftShift) &&
+			fits(other.digits_.size(), denominator_.size(), denominator_ == L"1", rightShift) && denominatorsFit;
+	}
+	bool CanDivideWithinCalculationLimit(const BigDecimal& other, size_t maxDigits) const {
+		if (other.IsZero() || !IsWithinCalculationLimit(maxDigits) || !other.IsWithinCalculationLimit(maxDigits)) return false;
+		if (IsZero()) return true;
+		auto productFits = [maxDigits](size_t left, size_t right, bool rightIsOne) {
+			return rightIsOne ? left <= maxDigits :
+				left <= maxDigits && right <= maxDigits - left;
+		};
+		const std::wstring resultScale = SubtractInteger(scale_, other.scale_);
+		const std::wstring absoluteScale = resultScale[0] == L'-' ? resultScale.substr(1) : resultScale;
+		return productFits(digits_.size(), other.denominator_.size(), other.denominator_ == L"1") &&
+			productFits(denominator_.size(), other.digits_.size(), denominator_ == L"1") &&
+			CompareMagnitude(absoluteScale, std::to_wstring(maxDigits)) <= 0;
 	}
 	long long DecimalOrder() const { return IsZero() ? 0 : ToLongLongSaturated(DecimalOrderString()); }
 	void Negate() { if (!IsZero()) negative_ = !negative_; }
@@ -1188,6 +1205,7 @@ void ImportCSV(HWND hWnd) {
 	if (!AddToListView(g_hListData, g_records)) {
 		MessageBox(hWnd, L"The data was imported, but the list could not display every row. Calculation still includes all imported records.", L"Display warning", MB_OK | MB_ICONWARNING);
 	}
+	CalculateAvg(hWnd);
 
 	WCHAR msg[512];
 	int written = swprintf_s(msg, _countof(msg),
@@ -1289,6 +1307,11 @@ void CalculateAvg(HWND hWnd) {
 				SetWindowText(g_hStaticResult, L"Average: could not represent the totals with available system resources");
 				return;
 			}
+			if (!nextMileage.IsWithinCalculationLimit(kMaxCalculationDigits) ||
+				!nextAmount.IsWithinCalculationLimit(kMaxCalculationDigits)) {
+				SetWindowText(g_hStaticResult, L"Average: totals exceed the supported decimal precision (4,096 digits)");
+				return;
+			}
 			totalMileage = std::move(nextMileage);
 			totalAmount = std::move(nextAmount);
 		}
@@ -1298,6 +1321,10 @@ void CalculateAvg(HWND hWnd) {
 			return;
 		}
 		BigDecimal average;
+		if (!totalAmount.CanDivideWithinCalculationLimit(totalMileage, kMaxCalculationDigits)) {
+			SetWindowText(g_hStaticResult, L"Average: result exceeds the supported decimal precision (4,096 digits)");
+			return;
+		}
 		if (!BigDecimal::Divide(totalAmount, totalMileage, average)) {
 			SetWindowText(g_hStaticResult, L"Average: could not represent the result with available system resources");
 			return;

@@ -292,6 +292,15 @@ static void TestDisplayAndTotals() {
 		CalculateAvg(nullptr);
 		Expect(GetText(resultWindow).find(L"totals exceed the supported decimal precision (4,096 digits)") != std::wstring::npos,
 			"addition that would expand beyond the supported digit limit is rejected before alignment");
+		g_records = { { L"9e4096", L"1" }, { L"1e4096", L"1" } };
+		CalculateAvg(nullptr);
+		Expect(GetText(resultWindow).find(L"totals exceed the supported decimal precision (4,096 digits)") != std::wstring::npos,
+			"a carry that expands the scale beyond the limit is caught after bounded addition");
+		const std::wstring longDenominator = L"1" + std::wstring(2999, L'1');
+		g_records = { { L"1/" + longDenominator + L"@0", std::wstring(3000, L'9') } };
+		CalculateAvg(nullptr);
+		Expect(GetText(resultWindow).find(L"result exceeds the supported decimal precision (4,096 digits)") != std::wstring::npos,
+			"division whose exact intermediate products exceed the limit is rejected before division");
 		g_records = { { L"1e400", L"2e400" }, { L"1e400", L"2e400" } };
 		CalculateAvg(nullptr);
 		const std::wstring largeResult = GetText(resultWindow);
