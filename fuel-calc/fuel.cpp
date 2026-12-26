@@ -1,7 +1,15 @@
 #include "fuel.h"
+#include "language.h"
+#include "rates.h"
 #include <commctrl.h>
 #include <shellapi.h>
 #include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <numeric>
+#include <set>
+#include <future>
+#include <map>
 #include <cmath>
 #include <cstdlib>
 #include <cwctype>
@@ -10,6 +18,7 @@
 #include <iterator>
 #include <limits>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <wchar.h>
 
@@ -53,7 +62,7 @@ static bool DecodeUtf16Bytes(const std::string& bytes, bool littleEndian, std::w
 	return true;
 }
 
-static bool DecodeCsvBytes(const std::string& bytes, std::wstring& text) {
+static bool DecodeCsvBytes(const std::string& bytes, std::wstring& text, UINT page = 0) {
 	if (bytes.size() >= 2 &&
 		static_cast<unsigned char>(bytes[0]) == 0xFF &&
 		static_cast<unsigned char>(bytes[1]) == 0xFE) {
@@ -89,6 +98,7 @@ static bool DecodeCsvBytes(const std::string& bytes, std::wstring& text) {
 		return true;
 	};
 
+	if (page && !hasUtf8Bom) return decode(page, MB_ERR_INVALID_CHARS);
 	if (hasUtf8Bom) return decode(CP_UTF8, MB_ERR_INVALID_CHARS);
 	if (decode(CP_UTF8, MB_ERR_INVALID_CHARS)) return true;
 	return decode(936, 0);
@@ -263,13 +273,13 @@ public:
 	}
 	long long DecimalOrder() const { return IsZero() ? 0 : ToLongLongSaturated(DecimalOrderString()); }
 	void Negate() { if (!IsZero()) negative_ = !negative_; }
-	std::wstring ToString() const {
+	std::wstring ToString(bool expand = false) const {
 		if (IsZero()) return L"0";
 		std::wstring output;
 		if (negative_) output.push_back(L'-');
 		if (denominator_ != L"1") return output + digits_ + L"/" + denominator_ + L"@" + scale_;
 		const std::wstring exponent = DecimalOrderString();
-		if (CompareInteger(exponent, L"100") > 0 || CompareInteger(exponent, L"-20") < 0) {
+		if (CompareInteger(exponent, expand ? L"4095" : L"100") > 0 || CompareInteger(exponent, expand ? L"-4096" : L"-20") < 0) {
 			output.push_back(digits_[0]);
 			if (digits_.size() > 1) {
 				output.push_back(L'.');
@@ -300,6 +310,10 @@ public:
 	}
 
 	std::wstring ToFixed(int decimalPlaces) const {
+		// Avoid expanding exponents such as 1e-100000 or 1e100000 into a cell.
+		const auto order = DecimalOrder();
+		if (order < -decimalPlaces - 1) return decimalPlaces ? L"0." + std::wstring(decimalPlaces, L'0') : L"0";
+		if (order >= static_cast<long long>(kMaxCalculationDigits)) return ExactDisplay();
 		std::wstring numerator = digits_;
 		std::wstring divisor = denominator_;
 		const std::wstring shift = SubtractInteger(std::to_wstring(decimalPlaces), scale_);
@@ -307,8 +321,13 @@ public:
 			if (!AppendZeros(numerator, shift)) return ToString();
 		} else if (!AppendZeros(divisor, NegateInteger(shift))) return ToString();
 		std::wstring remainder;
-		std::wstring rounded = DivideMagnitude(numerator, divisor, remainder);
-		if (CompareMagnitude(MultiplySmall(remainder, 2), divisor) >= 0) rounded = AddMagnitude(rounded, L"1");
+		std::wstring rounded;
+		if (divisor == L"1") {
+			rounded = std::move(numerator);
+		} else {
+			rounded = DivideMagnitude(numerator, divisor, remainder);
+			if (CompareMagnitude(MultiplySmall(remainder, 2), divisor) >= 0) rounded = AddMagnitude(rounded, L"1");
+		}
 		std::wstring output;
 		if (negative_ && rounded != L"0") output.push_back(L'-');
 		if (decimalPlaces == 0) return output + rounded;
@@ -325,8 +344,88 @@ public:
 		return output;
 	}
 
-	std::wstring ToDisplayString() const {
-		if (IsZero()) return L"0";
+	std::wstring ExactValue() const {
+		return lang::FormatNumbers(denominator_ == L"1" ? ToString(true) : ExactDisplay());
+	}
+
+	std::wstring ToMileage(bool miles = false, bool sourceMiles = false, bool exact = false) const {
+		if (miles != sourceMiles) {
+			BigDecimal factor, distance;
+			ParseValue(L"1.609344", factor);
+			if (sourceMiles) {
+				if (!Multiply(*this, factor, distance)) throw std::bad_alloc();
+				return exact ? distance.ExactValue() : distance.ToMileage();
+			}
+			if (!Divide(*this, factor, distance)) throw std::bad_alloc();
+			if (exact) return distance.ExactValue();
+			const auto order = distance.DecimalOrder();
+			if (order >= 5 || order < -3) return distance.ToMileage();
+			auto text = distance.ToFixed(3);
+			while (text.back() == L'0') text.pop_back();
+			if (text.back() == L'.') text.pop_back();
+			return lang::FormatNumbers(text);
+		}
+		if (exact) return ExactValue();
+		// Compare the exact value before rounding, including values just below 100,000.
+		if (IsZero() || DecimalOrder() < 5) return lang::FormatNumbers(ExactDisplay());
+		return ScientificDisplay(false);
+	}
+
+	std::wstring ToMoney(int places) const {
+		const auto order = DecimalOrder();
+		if (order < 6) {
+			auto amount = ToFixed(places);
+			if (!IsZero() && (amount == L"0" || amount == L"0.00"))
+				amount = places ? L"<0.01" : L"<1";
+			return lang::FormatNumbers(amount);
+		}
+
+		// Only scale a temporary copy. The currency and the original record are unchanged.
+		static constexpr lang::Text units[] = {
+			{L"M", L"万", L"萬", L"万", L"만", L" M", L" Mio.", L" M", L" млн"},
+			{L"B", L"亿", L"億", L"億", L"억", L" Md", L" Mrd.", L" mil M", L" млрд"},
+			{L"T", L"万亿", L"兆", L"兆", L"조", L" Bn", L" Bio.", L" B", L" трлн"}
+		};
+		using lang::Language;
+		const auto language = lang::current;
+		const bool eastAsian = language == Language::Simplified || language == Language::Traditional ||
+			language == Language::Japanese || language == Language::Korean;
+		const int step = eastAsian ? 4 : 3;
+		const int first = eastAsian ? 4 : 6;
+		const int limit = first + step * static_cast<int>(_countof(units));
+		if (order >= limit) return ScientificDisplay(true);
+
+		for (int power = static_cast<int>(order) / step * step; power < limit; power += step) {
+			BigDecimal scaled = *this;
+			scaled.scale_ = AddInteger(scale_, std::to_wstring(power));
+			auto text = scaled.ToFixed(2);
+			// A carry can promote 999.999M to 1B.
+			if (text == (eastAsian ? L"10000.00" : L"1000.00")) continue;
+			while (text.back() == L'0') text.pop_back();
+			if (text.back() == L'.') text.pop_back();
+			if (denominator_ != L"1" || CompareInteger(scaled.scale_, L"2") > 0)
+				text.insert(0, L"≈");
+			return lang::FormatNumbers(text) + units[(power - first) / step]();
+		}
+		return ScientificDisplay(true);
+	}
+
+	// Plain, locale-independent CSV decimals; recurring fractions get 15 significant digits.
+	std::wstring NumericValue() const {
+		if(denominator_==L"1") return ToString();
+		BigDecimal mantissa=*this;
+		auto exponent=DecimalOrderString();
+		mantissa.scale_=AddInteger(scale_,exponent);
+		std::wstring digits=mantissa.ToFixed(14);
+		if(digits.find_first_not_of(L"0123456789.")!=digits.npos) throw std::runtime_error("numeric limit");
+		while(digits.ends_with(L"0")) digits.pop_back();
+		if(digits.ends_with(L".")) digits.pop_back();
+		BigDecimal rounded;
+		if(!ParseValue(digits+L"e"+exponent,rounded)) throw std::runtime_error("numeric conversion");
+		return rounded.ToString();
+	}
+private:
+	std::wstring ScientificDisplay(bool markRounding) const {
 		auto formatScientific = [this](std::wstring exponent, const std::wstring& significant) {
 			std::wstring output;
 			if (negative_) output.push_back(L'-');
@@ -345,32 +444,27 @@ public:
 
 		const long long ratioExponent = DecimalExponent(digits_, denominator_);
 		std::wstring exponent = SubtractInteger(std::to_wstring(ratioExponent), scale_);
-		if (CompareInteger(exponent, L"4") >= 0 || CompareInteger(exponent, L"-3") < 0) {
-			std::wstring numerator = digits_;
-			std::wstring divisor = denominator_;
-			const long long shift = 3 - ratioExponent;
-			if (shift >= 0) AppendZeros(numerator, shift);
-			else AppendZeros(divisor, -shift);
-			std::wstring remainder;
-			std::wstring significant = DivideMagnitude(numerator, divisor, remainder);
-			if (CompareMagnitude(MultiplySmall(remainder, 2), divisor) >= 0) significant = AddMagnitude(significant, L"1");
-			if (significant.size() > 4) { significant = L"1000"; exponent = AddInteger(exponent, L"1"); }
-			return formatScientific(std::move(exponent), significant);
-		}
-
-		const long long order = DecimalOrder();
-		const int decimalPlaces = static_cast<int>(3 - order);
-		const std::wstring fixed = ToFixed(decimalPlaces);
-		BigDecimal rounded;
-		if (ParseValue(fixed, rounded) && rounded.DecimalOrder() > order) {
-			const long long roundedOrder = rounded.DecimalOrder();
-			if (roundedOrder >= 4) return formatScientific(std::to_wstring(roundedOrder), L"1000");
-			return ToFixed(decimalPlaces - 1);
-		}
-		return fixed;
+		std::wstring numerator = digits_;
+		std::wstring divisor = denominator_;
+		const long long shift = 3 - ratioExponent;
+		if (shift >= 0) AppendZeros(numerator, shift);
+		else AppendZeros(divisor, -shift);
+		std::wstring remainder;
+		std::wstring significant = DivideMagnitude(numerator, divisor, remainder);
+		if (CompareMagnitude(MultiplySmall(remainder, 2), divisor) >= 0) significant = AddMagnitude(significant, L"1");
+		if (significant.size() > 4) { significant = L"1000"; exponent = AddInteger(exponent, L"1"); }
+		auto text = lang::FormatNumbers(formatScientific(std::move(exponent), significant));
+		if (markRounding && remainder != L"0") text.insert(0, L"≈");
+		return text;
 	}
 
-private:
+	std::wstring ExactDisplay() const {
+		if (denominator_ == L"1") return ToString();
+		// A recurring decimal has no finite exact decimal representation.
+		std::wstring value = (negative_ ? L"-" : L"") + digits_ + L"/" + denominator_;
+		if (scale_ != L"0") value += L" × 10^" + NegateInteger(scale_);
+		return value;
+	}
 	static bool ParseUnsignedDigits(const std::wstring& text, size_t begin, size_t end, std::wstring& digits) {
 		if (begin >= end) return false;
 		for (size_t i = begin; i < end; ++i) {
@@ -732,26 +826,65 @@ private:
 
 enum class AnnotationResult { None, Informational, Reject, Unclear };
 
+static std::wstring NormalizeCsvText(std::wstring text) {
+	if (text.empty()) return {};
+	// Headers and annotations are text, so never interpret I, V, X etc. as Roman numerals.
+	for (auto& ch : text) {
+		if (ch >= 0xFF01 && ch <= 0xFF5E) ch = static_cast<wchar_t>(ch - 0xFEE0);
+		else if (ch == 0x3000) ch = L' ';
+	}
+	const int length = static_cast<int>(text.size());
+	const int needed = LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_LOWERCASE, text.data(), length,
+		nullptr, 0, nullptr, nullptr, 0);
+	std::wstring result(needed, L'\0');
+	if (!needed || !LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_LOWERCASE, text.data(), length,
+		result.data(), needed, nullptr, nullptr, 0)) return text;
+	return result;
+}
+
+static bool ContainsMarker(std::wstring_view text, std::wstring_view marker) {
+	// East Asian notes often join words. Elsewhere match whole words (e.g. "void" vs "avoid").
+	const bool joined = marker.front() >= 0x3000;
+	for (size_t pos = text.find(marker); pos != text.npos; pos = text.find(marker, pos + 1)) {
+		const size_t end = pos + marker.size();
+		if (joined || ((pos == 0 || !IsCharAlphaNumericW(text[pos - 1])) &&
+			(end == text.size() || !IsCharAlphaNumericW(text[end])))) return true;
+	}
+	return false;
+}
+
 static AnnotationResult ClassifyAnnotation(const std::wstring& note) {
 	if (note.empty()) return AnnotationResult::Unclear;
-	static const wchar_t* const rejectMarkers[] = {
-		L"\u4E0D\u51C6", L"\u9519\u8BEF", L"\u6709\u8BEF", L"\u65E0\u6548", L"\u4F5C\u5E9F", L"\u62A5\u5E9F", L"\u53D6\u6D88", L"\u4E0D\u8BA1", L"\u4E0D\u7B97", L"\u4E0D\u8981",
-		L"\u5F02\u5E38", L"\u4E0D\u6B63\u786E", L"\u672A\u901A\u8FC7", L"\u4E0D\u5408\u683C", L"\u4E0D\u91C7\u7528", L"\u7981\u6B62", L"\u5E9F\u5F03", L"\u975E\u6B63\u5E38",
-		L"\u6545\u969C", L"\u6F0F\u6CB9", L"\u95EE\u9898", L"wrong", L"invalid", L"void", L"cancel",
-		L"exclude", L"reject", L"incorrect", L"not valid"
+	static constexpr std::wstring_view rejectMarkers[] = {
+		L"不准", L"错误", L"有误", L"无效", L"作废", L"报废", L"取消", L"不计", L"不算", L"不要",
+		L"异常", L"不正确", L"未通过", L"不合格", L"不采用", L"禁止", L"废弃", L"非正常", L"故障", L"漏油", L"问题",
+		L"不準", L"錯誤", L"有誤", L"無效", L"作廢", L"報廢", L"不計", L"異常", L"不正確", L"未通過", L"不採用", L"廢棄", L"問題",
+		L"wrong", L"invalid", L"void", L"voided", L"cancel", L"canceled", L"cancelled", L"exclude", L"excluded",
+		L"reject", L"rejected", L"incorrect", L"not valid", L"inaccurate", L"error", L"discard", L"discarded", L"skip",
+		L"無効", L"誤り", L"間違い", L"取り消し", L"除外", L"廃棄", L"エラー", L"キャンセル",
+		L"부정확", L"무효", L"오류", L"취소", L"잘못", L"제외", L"폐기",
+		L"inexact", L"inexacte", L"annulé", L"annulée", L"erreur", L"invalide", L"erroné", L"erronée", L"à exclure", L"faux", L"fausse",
+		L"ungenau", L"storniert", L"fehler", L"fehlerhaft", L"ungültig", L"falsch", L"verwerfen", L"verworfen",
+		L"inexacto", L"inexacta", L"anulado", L"anulada", L"inválido", L"inválida", L"incorrecto", L"incorrecta", L"cancelado", L"cancelada",
+		L"неточно", L"неточный", L"неточная", L"аннулировано", L"аннулирован", L"ошибка", L"ошибочно", L"недействительно",
+		L"недействительный", L"неверно", L"отменено", L"исключить"
 	};
-	std::wstring normalized = note;
-	for (wchar_t& ch : normalized) ch = static_cast<wchar_t>(std::towlower(ch));
-	for (const wchar_t* marker : rejectMarkers) {
-		if (normalized.find(marker) != std::wstring::npos) return AnnotationResult::Reject;
-	}
-	static const wchar_t* const knownNotes[] = {
-		L"\u5907\u6CE8", L"\u53C2\u8003", L"\u9AD8\u901F", L"\u5E02\u533A", L"\u4F30\u7B97", L"\u5B9E\u6D4B", L"\u8865\u5F55", L"\u8BB0\u5F55",
-		L"note", L"ref", L"highway", L"city", L"estimate", L"actual", L"approx"
+	static constexpr std::wstring_view knownNotes[] = {
+		L"备注", L"参考", L"高速", L"市区", L"估算", L"实测", L"补录", L"记录",
+		L"備註", L"參考", L"市區", L"實測", L"補錄", L"記錄", L"紀錄",
+		L"note", L"notes", L"ref", L"reference", L"highway", L"city", L"estimate", L"estimated", L"actual", L"approx", L"approximate",
+		L"備考", L"実測", L"市街地", L"推定", L"メモ",
+		L"참고", L"비고", L"고속도로", L"시내", L"실측", L"추정",
+		L"autoroute", L"référence", L"ville", L"estimation", L"mesuré",
+		L"autobahn", L"hinweis", L"stadt", L"geschätzt", L"gemessen",
+		L"autopista", L"nota", L"referencia", L"ciudad", L"estimación", L"medido",
+		L"трасса", L"примечание", L"город", L"оценка", L"замер"
 	};
-	for (const wchar_t* marker : knownNotes) {
-		if (normalized.find(marker) != std::wstring::npos) return AnnotationResult::Informational;
-	}
+	const auto normalized = NormalizeCsvText(note);
+	for (auto marker : rejectMarkers)
+		if (ContainsMarker(normalized, marker)) return AnnotationResult::Reject;
+	for (auto marker : knownNotes)
+		if (ContainsMarker(normalized, marker)) return AnnotationResult::Informational;
 	return AnnotationResult::Unclear;
 }
 
@@ -809,12 +942,32 @@ static bool ParseCanonicalRomanNumeral(const std::wstring& roman, int& value) {
 	return true;
 }
 
+static size_t EqualsLength(std::wstring_view text) {
+	if (text.empty()) return 0;
+	size_t length = 1;
+	if (text.starts_with(L"\U0001F7F0")) length = 2; // UTF-16 surrogate pair
+	else if (text.front()!=L'=' && text.front()!=L'＝' && text.front()!=L'﹦') return 0;
+	if (length < text.size() && (text[length]==0xFE0E || text[length]==0xFE0F)) ++length;
+	return length;
+}
+
 static std::wstring NormalizeNumericSymbols(const std::wstring& field) {
 	std::wstring normalized;
 	normalized.reserve(field.size());
 	bool inSuperscriptExponent = false;
 	for (size_t i = 0; i < field.size(); ++i) {
 		wchar_t ch = field[i];
+		// A parenthesis following a completed operand starts a note, not a numeric
+		// group. Preserve its letters instead of interpreting I, V, X etc. as digits.
+		if (ch == L'(' || ch == L'（') {
+			size_t end = normalized.size();
+			while (end && std::iswspace(normalized[end - 1])) --end;
+			if (end && (normalized[end - 1] == L')' || std::iswdigit(normalized[end - 1]))) {
+				for (; i < field.size(); ++i)
+					normalized.push_back(field[i] == L'（' ? L'(' : field[i] == L'）' ? L')' : field[i]);
+				break;
+			}
+		}
 		if (IsRomanSymbol(ch)) {
 			std::wstring roman;
 			size_t end = i;
@@ -859,12 +1012,12 @@ static std::wstring NormalizeNumericSymbols(const std::wstring& field) {
 				++i;
 				continue;
 			}
-			if (field[i + 1] == 0xDFF0) {
-				normalized.push_back(L'=');
-				inSuperscriptExponent = false;
-				++i;
-				continue;
-			}
+		}
+		if (const auto length = EqualsLength(std::wstring_view(field).substr(i))) {
+			normalized.push_back(L'=');
+			inSuperscriptExponent = false;
+			i += length-1;
+			continue;
 		}
 
 		wchar_t superscriptDigit = 0;
@@ -904,7 +1057,6 @@ static std::wstring NormalizeNumericSymbols(const std::wstring& field) {
 		case 0xFF08: ch = L'('; break;
 		case 0xFF09: ch = L')'; break;
 		case 0xFF3E: ch = L'^'; break;
-		case 0xFF1D: ch = L'='; break;
 		case 0xFF25: ch = L'E'; break;
 		case 0xFF45: ch = L'e'; break;
 		default: break;
@@ -945,7 +1097,7 @@ static bool ParseNumberWithAnnotation(const std::wstring& field, BigDecimal& val
 	return annotation == AnnotationResult::Informational;
 }
 
-static bool ParseCsvFields(const wchar_t* row, wchar_t delimiter, std::vector<std::wstring>& fields) {
+static bool ParseCsvFields(const wchar_t* row, wchar_t delimiter, std::vector<std::wstring>& fields, size_t limit = 2) {
 	const wchar_t* cursor = row;
 	auto skipPadding = [&]() {
 		while (*cursor == L' ' || (delimiter != L'\t' && *cursor == L'\t')) ++cursor;
@@ -977,10 +1129,10 @@ static bool ParseCsvFields(const wchar_t* row, wchar_t delimiter, std::vector<st
 			field = field.substr(first, last - first);
 		}
 		fields.push_back(field);
-		if (fields.size() > 2) return false;
+		if (fields.size() > limit) return false;
 		if (!*cursor) return true;
 		++cursor;
-		if (!*cursor) { fields.emplace_back(); return fields.size() == 2; }
+		if (!*cursor) { fields.emplace_back(); return fields.size() <= limit; }
 	}
 }
 
@@ -992,8 +1144,10 @@ static void UpdateCsvQuoteState(const wchar_t* row, bool& inQuotes) {
 	}
 }
 
-static wchar_t DetectCsvDelimiter(const std::wstring& contents) {
-	static const wchar_t candidates[] = { L',', L';', L'\t', 0xFF0C, 0xFF1B };
+static constexpr wchar_t candidates[] = { L',', L';', L'\t', 0xFF0C, 0xFF1B };
+static bool PlausibleCsvRow(std::vector<std::wstring>& fields);
+static wchar_t DetectCsvDelimiter(std::wstring_view contents, bool* ambiguous = nullptr) {
+	if (ambiguous) *ambiguous = false;
 	size_t scores[_countof(candidates)] = {};
 	size_t lineStart = 0;
 	int examinedRows = 0;
@@ -1003,17 +1157,28 @@ static wchar_t DetectCsvDelimiter(const std::wstring& contents) {
 		if (lineEnd == std::wstring::npos) lineEnd = contents.size();
 		const size_t length = lineEnd - lineStart;
 		if (length > 0) {
-			std::wstring row = contents.substr(lineStart, length);
+			std::wstring row(contents.substr(lineStart, length));
 			size_t first = 0;
 			while (first < row.size() && std::iswspace(row[first])) ++first;
 			if (first < row.size()) {
 				bool matchedRow = false;
+				bool split[_countof(candidates)]{};
+				int count = 0;
 				for (size_t i = 0; i < _countof(candidates); ++i) {
+					if (row.find(candidates[i]) == row.npos) continue;
 					std::vector<std::wstring> fields;
 					if (ParseCsvFields(row.c_str() + first, candidates[i], fields) && fields.size() == 2) {
-						++scores[i];
+						split[i] = true;
+						++count;
 						matchedRow = true;
 					}
+				}
+				for (size_t i = 0; i < _countof(candidates); ++i) {
+					if (!split[i]) continue;
+					if (count == 1) { scores[i] += 2; continue; }
+					std::vector<std::wstring> fields;
+					ParseCsvFields(row.c_str() + first, candidates[i], fields);
+					scores[i] += PlausibleCsvRow(fields) ? 2 : 1;
 				}
 				++examinedRows;
 				if (matchedRow) ++scoredRows;
@@ -1028,25 +1193,162 @@ static wchar_t DetectCsvDelimiter(const std::wstring& contents) {
 	for (size_t i = 1; i < _countof(candidates); ++i) {
 		if (scores[i] > scores[best]) best = i;
 	}
+	if (ambiguous && scores[best])
+		*ambiguous = std::count(std::begin(scores), std::end(scores), scores[best]) > 1;
 	return candidates[best];
 }
 
-static bool IsHeaderRow(const std::vector<std::wstring>& fields) {
-	if (fields.size() != 2) return false;
-	std::wstring first = fields[0], second = fields[1];
-	for (wchar_t& ch : first) ch = static_cast<wchar_t>(std::towlower(ch));
-	for (wchar_t& ch : second) ch = static_cast<wchar_t>(std::towlower(ch));
-	return (first.find(L"mileage") != std::wstring::npos || first.find(L"\u91CC\u7A0B") != std::wstring::npos) &&
-		(second.find(L"amount") != std::wstring::npos || second.find(L"\u91D1\u989D") != std::wstring::npos || second.find(L"\u8D39\u7528") != std::wstring::npos);
+static std::wstring_view HeaderName(std::wstring_view field) {
+	const auto start = field.find_first_not_of(L" \t\"");
+	if (start == field.npos) return {};
+	field.remove_prefix(start);
+	// Match the column label separately from any unit following it.
+	field = field.substr(0, field.find_first_of(L"(["));
+	return field.substr(0, field.find_last_not_of(L" \t\"") + 1);
+}
+
+static LPCWSTR ExplicitCurrency(std::wstring_view amount, lang::Language language, std::wstring_view region) {
+	for (size_t i = 0; i < _countof(fx::codes); ++i) {
+		if (amount == NormalizeCsvText(fx::codes[i])) return fx::codes[i];
+		for (auto name : fx::currencyNames[i].translations)
+			if (amount == NormalizeCsvText(name)) return fx::codes[i];
+	}
+	if (amount == L"rmb") return L"CNY";
+	static constexpr struct { LPCWSTR marker, code; } aliases[] = {
+		{L"新台幣", L"TWD"}, {L"台币", L"TWD"}, {L"台幣", L"TWD"}, {L"nt$", L"TWD"},
+		{L"港元", L"HKD"}, {L"hk$", L"HKD"}, {L"加币", L"CAD"}, {L"ca$", L"CAD"}, {L"c$", L"CAD"},
+		{L"澳币", L"AUD"}, {L"au$", L"AUD"}, {L"a$", L"AUD"}, {L"mx$", L"MXN"},
+		{L"人民币元", L"CNY"}, {L"人民元", L"CNY"}, {L"yuan", L"CNY"}, {L"위안", L"CNY"}, {L"cn¥", L"CNY"},
+		{L"日圆", L"JPY"}, {L"円", L"JPY"}, {L"yen", L"JPY"}, {L"jp¥", L"JPY"},
+		{L"₩", L"KRW"}, {L"원", L"KRW"}, {L"won", L"KRW"}, {L"€", L"EUR"}, {L"euros", L"EUR"},
+		{L"₽", L"RUB"}, {L"руб", L"RUB"}, {L"рубли", L"RUB"}, {L"рублей", L"RUB"},
+		{L"₹", L"INR"}, {L"nz$", L"NZD"}, {L"s$", L"SGD"}, {L"mop$", L"MOP"},
+		{L"£", L"GBP"}, {L"美金", L"USD"}, {L"us$", L"USD"}
+	};
+	for (const auto& alias : aliases)
+		if (amount == alias.marker) return alias.code;
+	if (amount == L"$") {
+		auto code = fx::LocalUnits(language, region).currency;
+		for (auto dollar : {L"CAD", L"AUD", L"HKD", L"NZD", L"SGD", L"MXN", L"TWD"})
+			if (!wcscmp(code, dollar)) return code;
+		return L"USD";
+	}
+	if (amount == L"¥" || amount == L"￥") return language == lang::Language::Japanese ? L"JPY" : L"CNY";
+	if (amount == L"元") return language == lang::Language::Traditional ? L"TWD" : L"CNY";
+	return nullptr;
+}
+
+struct CsvHeader {
+	bool recognized;
+	LPCWSTR currency;
+	bool miles;
+	bool invalid = false;
+	wchar_t decimal[2]{};
+	wchar_t ambiguousSymbol = 0;
+};
+
+enum class DistanceUnit { Unknown, Kilometres, Miles };
+static DistanceUnit DistanceLabel(std::wstring_view label) {
+	static constexpr std::wstring_view km[] = {L"km", L"㎞", L"公里", L"千米", L"kilometer", L"kilometers",
+		L"kilometre", L"kilometres", L"キロメートル", L"킬로미터", L"kilomètre", L"kilomètres", L"kilómetro",
+		L"kilómetros", L"км", L"километр", L"километры", L"километров"};
+	static constexpr std::wstring_view mi[] = {L"mi", L"mile", L"miles", L"英里", L"哩", L"マイル",
+		L"마일", L"meile", L"meilen", L"milla", L"millas", L"миля", L"мили", L"миль"};
+	for (auto token : km) if (label == token) return DistanceUnit::Kilometres;
+	for (auto token : mi) if (label == token) return DistanceUnit::Miles;
+	return DistanceUnit::Unknown;
+}
+
+static std::wstring_view TrimLabel(std::wstring_view text) {
+	const auto first = text.find_first_not_of(L" \t");
+	if (first == text.npos) return {};
+	text.remove_prefix(first);
+	return text.substr(0, text.find_last_not_of(L" \t") + 1);
+}
+
+// Consume the entire suffix. A second or unsupported unit must never be silently ignored.
+static std::wstring_view HeaderSuffix(std::wstring_view text) {
+	text = TrimLabel(text);
+	if (text.empty()) return {};
+	const wchar_t first = text.front();
+	if (first == L'(' || first == L'[') {
+		if (text.back() != (first == L'(' ? L')' : L']')) return text;
+		text = TrimLabel(text.substr(1, text.size()-2));
+	} else if (first == L'/' || first == L'-' || first == L'_') {
+		text = TrimLabel(text.substr(1));
+	}
+	return text.empty() ? L"?" : text;
+}
+
+static CsvHeader DetectHeader(const std::vector<std::wstring>& fields, LANGID systemLanguage, std::wstring_view region = {}) {
+	using lang::Language;
+	const auto system = lang::Resolve(systemLanguage);
+	const auto defaults = fx::LocalUnits(system, region);
+	const CsvHeader noHeader{false, defaults.currency, defaults.miles};
+	if (fields.size() != 2) return noHeader;
+	const auto left = NormalizeCsvText(fields[0]), right = NormalizeCsvText(fields[1]);
+	auto distance = TrimLabel(left), amount = TrimLabel(right);
+	Language dl = Language::System, al = Language::System;
+	size_t dlen = 0, alen = 0;
+	auto match = [](std::wstring_view text, std::wstring_view label, Language lang, size_t& length, Language& found) {
+		if (label.size() > length && text.starts_with(label)) {
+			length = label.size();
+			found = lang;
+		}
+	};
+	for (size_t i = 0; i < _countof(lang::mileage.translations); ++i) {
+		const auto language = static_cast<Language>(i+1);
+		match(distance, HeaderName(NormalizeCsvText(lang::mileage.translations[i])), language, dlen, dl);
+		match(amount, NormalizeCsvText(lang::amountLabel.translations[i]), language, alen, al);
+	}
+	match(distance, L"kilometerstand", Language::German, dlen, dl);
+	match(distance, L"주행거리", Language::Korean, dlen, dl);
+	match(amount, L"费用", Language::Simplified, alen, al);
+	match(amount, L"費用", Language::Traditional, alen, al);
+	match(amount, L"cost", Language::English, alen, al);
+	match(amount, L"montant", Language::French, alen, al);
+	match(amount, L"betrag", Language::German, alen, al);
+	for (auto label : {L"monto", L"coste"}) match(amount, label, Language::Spanish, alen, al);
+	if (!dlen && !alen && DistanceLabel(distance) == DistanceUnit::Unknown) {
+		if (!distance.empty() && IsCharAlphaW(distance.front()) && ExplicitCurrency(amount, system, region))
+			return {false, nullptr, false, true};
+		return noHeader;
+	}
+	// Distance is shared by English and French; 金額 is shared by Traditional Chinese and Japanese.
+	if (distance.starts_with(L"distance") && al == Language::English) dl = al;
+	if (amount.starts_with(L"金額") && dl == Language::Japanese) al = dl;
+	// Bare units and ISO codes are not evidence of a language.
+	const bool hasLanguage = (alen || dlen) && !(distance.starts_with(L"distance") && !alen);
+	if (dl == Language::System) dl = al == Language::System ? system : al;
+	if (al == Language::System) al = dl;
+	const auto distanceText = HeaderSuffix(distance.substr(dlen));
+	const auto currencyText = HeaderSuffix(amount.substr(alen));
+	const auto unit = DistanceLabel(distanceText);
+	const auto currency = currencyText.empty() ? fx::LocalUnits(al, region).currency : ExplicitCurrency(currencyText, al, region);
+	if (!currency || (!dlen && distanceText.empty()) || (!alen && currencyText.empty()) ||
+		(!distanceText.empty() && unit == DistanceUnit::Unknown))
+		return {false, nullptr, false, true};
+	CsvHeader header{true, currency, distanceText.empty() ? fx::LocalUnits(dl, region).miles : unit == DistanceUnit::Miles};
+	if (currencyText == L"$" && (al != Language::English ||
+		(region!=L"US" && region!=L"CA" && region!=L"AU" && region!=L"NZ" && region!=L"SG" && region!=L"HK")))
+		header.ambiguousSymbol = L'$';
+	if ((currencyText==L"¥" || currencyText==L"￥") && al!=Language::Japanese && al!=Language::Simplified)
+		header.ambiguousSymbol = L'¥';
+	if (hasLanguage) {
+		header.decimal[0] = lang::DecimalMark(dl, region);
+		header.decimal[1] = lang::DecimalMark(al, region);
+	}
+	return header;
 }
 
 static bool ParseFuelRecord(const std::vector<std::wstring>& fields, FuelRecord& record,
-	AnnotationResult& mileageAnnotation, AnnotationResult& amountAnnotation) {
+	AnnotationResult& mileageAnnotation, AnnotationResult& amountAnnotation, int* badColumn = nullptr, bool allowZero = false) {
 	if (fields.size() != 2) return false;
 	BigDecimal mileage, amount;
-	if (!ParseNumberWithAnnotation(fields[0], mileage, mileageAnnotation) ||
-		!ParseNumberWithAnnotation(fields[1], amount, amountAnnotation) ||
-		mileage.IsNegative() || mileage.IsZero() || amount.IsNegative()) return false;
+	if (badColumn) *badColumn = 0;
+	if (!ParseNumberWithAnnotation(fields[0], mileage, mileageAnnotation) || mileage.IsNegative() || (!allowZero && mileage.IsZero())) return false;
+	if (badColumn) *badColumn = 1;
+	if (!ParseNumberWithAnnotation(fields[1], amount, amountAnnotation) || amount.IsNegative()) return false;
 	record.mileage = mileage.ToString();
 	record.amount = amount.ToString();
 	return true;
@@ -1055,176 +1357,255 @@ static bool ParseFuelRecord(const std::vector<std::wstring>& fields, FuelRecord&
 static bool IsCsvFileSizeSupported(uintmax_t size) { return size <= 64ull * 1024 * 1024; }
 static bool IsCsvRecordCountSupported(int count) { return count >= 0 && count < 100000; }
 
+// Validate grouping from right to left before removing it. Never strip punctuation
+// from annotations or treat the CSV delimiter as part of an unquoted number.
+enum class NumberStatus { Valid, Invalid, Ambiguous };
+enum class CsvFormat { Auto, Dot, Comma, Western, European, Space, Swiss, Chinese, Indian };
+struct CsvOptions {
+	std::set<std::wstring> selected;
+	bool prorate=false;
+	std::wstring limit=L"2000",period,aliases;
+	bool restart=false;
+	wchar_t delimiter = 0;
+	CsvFormat format[2]{};
+	UINT page = 0;
+	bool odometer = false;
+	int dateOrder = 0;
+	int duplicates = 0; // ask, keep, omit
+	LPCWSTR currency = nullptr;
+};
+
+static bool RegionalLiteral(std::wstring_view token, wchar_t decimal, std::wstring& result, CsvFormat format = CsvFormat::Auto) {
+	const auto point = token.find(decimal);
+	const auto integer = token.substr(0, point);
+	const auto fraction = point == token.npos ? std::wstring_view{} : token.substr(point + 1);
+	if (fraction.find_first_not_of(L"0123456789") != fraction.npos) return false;
+	const auto index = integer.find_first_not_of(L"0123456789");
+	if (index == integer.npos) result = integer;
+	else {
+		const wchar_t separator = integer[index];
+		if (format != CsvFormat::Auto) {
+			const wchar_t required = format == CsvFormat::European ? L'.' : format == CsvFormat::Space ?
+				L' ' : format == CsvFormat::Swiss ? L'\'' : L',';
+			if (separator != required) return false;
+		}
+		if (!index || integer.front() == L'0') return false;
+		const size_t last = integer.size() - integer.rfind(separator) - 1;
+		if (last != 3 && !(separator == L',' && last == 4)) return false;
+		bool western = index <= last, indian = last == 3 && index <= 2 && separator == L',';
+		size_t width = 0;
+		for (size_t i = 0; i < integer.size(); ++i) {
+			if (integer[i] == separator) {
+				if (i != index) {
+					western &= width == last;
+					indian &= width == 2;
+				}
+				width = 0;
+			} else if (integer[i] >= L'0' && integer[i] <= L'9') {
+				++width;
+				result += integer[i];
+			} else return false;
+		}
+		if (!western && !indian) return false;
+		if (format == CsvFormat::Indian && !indian) return false;
+		if (format != CsvFormat::Auto && format != CsvFormat::Indian &&
+			(!western || last != (format == CsvFormat::Chinese ? 4 : 3))) return false;
+	}
+	if (point != token.npos) {
+		result += L'.';
+		result += fraction;
+	}
+	return true;
+}
+
+static NumberStatus NormalizeRegionalField(std::wstring& field, wchar_t choice, wchar_t* evidence = nullptr,
+	CsvFormat format = CsvFormat::Auto) {
+	if (evidence) *evidence = 0;
+	std::wstring value = field;
+	for (auto& c : value) {
+		if (c >= L'０' && c <= L'９') c -= 0xfee0;
+		else if (c == L'，') c = L',';
+		else if (c == L'．') c = L'.';
+		else if (c == L'\u202f' || c == L'\xa0' || c == L'\u2009') c = L' ';
+		else if (c == L'’') c = L'\'';
+	}
+	const auto prefix = value.find_first_not_of(L" \t");
+	if (prefix != value.npos && EqualsLength(std::wstring_view(value).substr(prefix))) return NumberStatus::Valid;
+	const auto start = value.find_first_not_of(L" \t+-＋－−");
+	if (start == value.npos) return NumberStatus::Valid;
+	size_t end = value.find_first_not_of(L"0123456789., '", start);
+	if (end == value.npos) end = value.size();
+	while (end > start && value[end-1] == L' ') --end;
+	const auto token = std::wstring_view(value).substr(start, end-start);
+	if (token.empty() || token.find_first_of(L"., '") == token.npos) return NumberStatus::Valid;
+	// Keep expression tokens on the existing invariant arithmetic parser.
+	const auto tail = value.find_first_not_of(L" \t", end);
+	if (tail != value.npos && (value[tail] == L'e' || value[tail] == L'E' || value[tail] == L'ｅ' || value[tail] == L'Ｅ'
+		|| value.compare(tail,3,L"×10")==0)) {
+		// Scientific mantissas are ungrouped, regardless of the file's locale.
+		if (token.find_first_of(L" '") != token.npos) return NumberStatus::Invalid;
+		auto mantissa = std::wstring(token);
+		std::replace(mantissa.begin(), mantissa.end(), L',', L'.');
+		field.replace(start, end - start, mantissa);
+		return NumberStatus::Valid;
+	}
+	if (tail != value.npos && value[tail] != L'(' && value[tail] != L'（') return NumberStatus::Valid;
+	if (format == CsvFormat::Dot || format == CsvFormat::Comma) {
+		choice = format == CsvFormat::Dot ? L'.' : L',';
+	} else if (format != CsvFormat::Auto) {
+		const auto decimal = format == CsvFormat::European || format == CsvFormat::Space ? L',' : L'.';
+		std::wstring literal;
+		if (!RegionalLiteral(token, decimal, literal, format)) return NumberStatus::Invalid;
+		field.replace(start, end-start, literal);
+		return NumberStatus::Valid;
+	}
+	std::wstring dot, comma;
+	const bool dotOK = RegionalLiteral(token, L'.', dot);
+	const bool commaOK = RegionalLiteral(token, L',', comma);
+	if (!dotOK && !commaOK) return NumberStatus::Invalid;
+	if (evidence && dotOK != commaOK) *evidence = dotOK ? L'.' : L',';
+	if (dotOK && commaOK && dot != comma && !choice) return NumberStatus::Ambiguous;
+	field.replace(start, end - start, dotOK && (!commaOK || choice != L',') ? dot : comma);
+	return NumberStatus::Valid;
+}
+
+// Keep both exact interpretations only for ambiguous cells. This lets later
+// records inform earlier ones without rereading the file or rounding numbers.
+class CsvDecimals {
+	struct Pending {
+		size_t row;
+		int column;
+		std::wstring commaValue;
+	};
+	std::vector<Pending> pending;
+	unsigned evidence[2]{};
+	std::wstring examples[2];
+
+	wchar_t Infer(int column, const CsvHeader& header) const {
+		const auto marks = evidence[column] ? evidence[column] : evidence[1-column];
+		if (marks == 3) return 0; // Conflicting numbers override a weak header hint.
+		return marks == 1 ? L'.' : marks == 2 ? L',' : header.decimal[column];
+	}
+public:
+	bool Parse(std::vector<std::wstring>& fields, size_t row, FuelRecord& record,
+		AnnotationResult& mileageNote, AnnotationResult& amountNote, const CsvOptions& options = {}, int* badColumn = nullptr) {
+		if (fields.size() != 2) return false;
+		wchar_t marks[2]{};
+		std::wstring alternatives[2], samples[2];
+		for (int i = 0; i < 2; ++i) {
+			if (badColumn) *badColumn = i;
+			const auto status = NormalizeRegionalField(fields[i], 0, &marks[i], options.format[i]);
+			if (status == NumberStatus::Invalid) return false;
+			if (status != NumberStatus::Ambiguous) continue;
+			if (examples[i].empty()) samples[i] = fields[i].substr(0, 100);
+			auto comma = fields[i];
+			NormalizeRegionalField(fields[i], L'.');
+			NormalizeRegionalField(comma, L',');
+			BigDecimal value;
+			auto& note = i ? amountNote : mileageNote;
+			if (!ParseNumberWithAnnotation(comma, value, note)) return false;
+			alternatives[i] = value.ToString();
+		}
+		if (!ParseFuelRecord(fields, record, mileageNote, amountNote, badColumn, options.odometer)) return false;
+		// Rejected, invalid and unclear rows must not influence valid data.
+		for (int i = 0; i < 2; ++i) {
+			if (marks[i]) evidence[i] |= marks[i] == L'.' ? 1u : 2u;
+			if (alternatives[i].empty()) continue;
+			if (examples[i].empty()) examples[i] = std::move(samples[i]);
+			pending.push_back({row, i, std::move(alternatives[i])});
+		}
+		return true;
+	}
+
+	template<class Ask>
+	bool Resolve(std::vector<FuelRecord>& records, const CsvHeader& header, Ask ask) {
+		wchar_t choices[] = {Infer(0, header), Infer(1, header)};
+		for (int i = 0; i < 2; ++i) {
+			if (choices[i] || examples[i].empty()) continue;
+			choices[i] = ask(i, examples[i]);
+			if (!choices[i]) return false;
+		}
+		for (auto& cell : pending) {
+			if (choices[cell.column] != L',') continue;
+			auto& record = records[cell.row];
+			(cell.column ? record.amount : record.mileage) = std::move(cell.commaValue);
+		}
+		return true;
+	}
+};
+
+#include "csv_review.inl"
+
+bool ValidDropPath(std::wstring_view path) {
+	return path.size() > 4 && path.size() < MAX_PATH && NormalizeCsvText(std::wstring(path.substr(path.size()-4))) == L".csv";
+}
+
 // 导入CSV文件
-void ImportCSV(HWND hWnd) {
+void ImportCSV(HWND hWnd, void (*onImported)(HWND, LPCWSTR, bool), LPCWSTR dropped, bool preview) {
 	OPENFILENAME ofn = { 0 };
 	WCHAR szFile[MAX_PATH] = { 0 };
 	ofn.lStructSize = sizeof(ofn);
 	ofn.hwndOwner = hWnd;
-	ofn.lpstrFilter = L"CSV Files\0*.csv\0All Files\0*.*\0";
+	ofn.lpstrTitle = lang::importCsv();
+	ofn.lpstrFilter = lang::filter();
 	ofn.lpstrFile = szFile;
 	ofn.nMaxFile = MAX_PATH;
 	ofn.Flags = OFN_FILEMUSTEXIST | OFN_HIDEREADONLY;
 
-	if (!GetOpenFileName(&ofn)) return;
+	if (dropped) {
+		if (!ValidDropPath(dropped)) return;
+		wcscpy_s(szFile, dropped);
+	} else if (!GetOpenFileName(&ofn)) return;
 
-	std::vector<FuelRecord> importedRecords;
-	int importedCount = 0;
-	int invalidCount = 0;
-	int informationalAnnotationCount = 0;
-	int rejectedAnnotationCount = 0;
-	int unclearAnnotationCount = 0;
-	int invalidLines[12] = {};
-	int invalidLineCount = 0;
 
 	try {
 		const std::filesystem::path filePath(szFile);
 		std::error_code sizeError;
 		const uintmax_t fileSize = std::filesystem::file_size(filePath, sizeError);
 		if (!sizeError && !IsCsvFileSizeSupported(fileSize)) {
-			MessageBox(hWnd, L"The selected CSV exceeds the 64 MB import limit. Split it into smaller files and try again.", L"Error", MB_ICONERROR);
+			MessageBox(hWnd, lang::largeFile(), lang::error(), MB_ICONERROR);
 			return;
 		}
 
 		std::ifstream file(filePath, std::ios::binary);
 		if (!file) {
-			MessageBox(hWnd, L"Cannot open the selected file.", L"Error", MB_ICONERROR);
+			MessageBox(hWnd, lang::openError(), lang::error(), MB_ICONERROR);
 			return;
 		}
 
 		std::string bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
 		if (file.bad()) {
-			MessageBox(hWnd, L"An error occurred while reading the selected file.", L"Error", MB_ICONERROR);
+			MessageBox(hWnd, lang::readError(), lang::error(), MB_ICONERROR);
 			return;
 		}
 		if (!IsCsvFileSizeSupported(bytes.size())) {
-			MessageBox(hWnd, L"The selected CSV exceeds the 64 MB import limit. Split it into smaller files and try again.", L"Error", MB_ICONERROR);
+			MessageBox(hWnd, lang::largeFile(), lang::error(), MB_ICONERROR);
 			return;
 		}
 
-		std::wstring contents;
-		if (!DecodeCsvBytes(bytes, contents)) {
-			MessageBox(hWnd, L"The file encoding is invalid or unsupported. Use UTF-8, UTF-16, or Chinese GBK (code page 936).", L"Error", MB_ICONERROR);
+		CsvInput input{L"", GetUserDefaultUILanguage(), fx::UserRegion(), {},std::move(bytes)};
+		LoadPreferences(input.options);
+		CsvResult result;
+		if (!CsvJob{input}.Run(hWnd,result)) return;
+		if (preview || result.NeedsChoice()) {
+			if (!CsvReview{input,result,false}.Show(hWnd)) return;
+			if(result.Ready() && !SavePreferences(input.options)) MessageBoxW(hWnd,lang::savePrefs(),lang::warning(),MB_ICONWARNING);
+		}
+		if (result.fatal) {
+			MessageBox(hWnd,CsvPreview(input,result).c_str(),lang::failed(),MB_ICONWARNING);
 			return;
 		}
-		if (contents.find(static_cast<wchar_t>(0)) != std::wstring::npos) {
-			MessageBox(hWnd, L"The file contains invalid null characters and cannot be imported.", L"Error", MB_ICONERROR);
+		if (!result.Ready()) {
+			CsvReview{input,result,true}.Show(hWnd);
 			return;
 		}
-		const wchar_t csvDelimiter = DetectCsvDelimiter(contents);
-		contents.push_back(0);
-		const size_t contentLength = contents.size() - 1;
-
-		importedRecords.reserve(1024);
-		size_t lineStart = 0;
-		int lineNumber = 0;
-		bool firstNonEmptyRow = true;
-		bool inQuotedRecord = false;
-		while (lineStart < contentLength) {
-			size_t lineEnd = lineStart;
-			while (lineEnd < contentLength && contents[lineEnd] != 13 && contents[lineEnd] != 10) ++lineEnd;
-			if (lineEnd == contentLength) lineEnd = std::wstring::npos;
-			const size_t end = lineEnd == std::wstring::npos ? contentLength : lineEnd;
-			++lineNumber;
-
-			if (end > lineStart) {
-				const wchar_t savedTerminator = contents[end];
-				contents[end] = 0;
-				wchar_t* row = contents.data() + lineStart;
-				while (std::iswspace(*row)) ++row;
-				const bool continuationLine = inQuotedRecord;
-				if (*row && !continuationLine) {
-					std::vector<std::wstring> fields;
-					bool valid = ParseCsvFields(row, csvDelimiter, fields) && fields.size() == 2;
-					const bool isHeader = firstNonEmptyRow && valid && IsHeaderRow(fields);
-					firstNonEmptyRow = false;
-
-					if (!isHeader) {
-						FuelRecord parsedRecord = {};
-						AnnotationResult mileageAnnotation = AnnotationResult::None;
-						AnnotationResult amountAnnotation = AnnotationResult::None;
-						if (valid) valid = ParseFuelRecord(fields, parsedRecord, mileageAnnotation, amountAnnotation);
-
-						if (valid) {
-							if (!IsCsvRecordCountSupported(importedCount)) {
-								MessageBox(hWnd, L"The CSV contains more than 100,000 records. Split it into smaller files and try again.", L"Error", MB_ICONERROR);
-								return;
-							}
-							importedRecords.push_back(std::move(parsedRecord));
-							++importedCount;
-							if (mileageAnnotation == AnnotationResult::Informational || amountAnnotation == AnnotationResult::Informational) {
-								++informationalAnnotationCount;
-							}
-						} else {
-							++invalidCount;
-							if (mileageAnnotation == AnnotationResult::Reject || amountAnnotation == AnnotationResult::Reject) ++rejectedAnnotationCount;
-							else if (mileageAnnotation == AnnotationResult::Unclear || amountAnnotation == AnnotationResult::Unclear) ++unclearAnnotationCount;
-							if (invalidLineCount < static_cast<int>(_countof(invalidLines))) invalidLines[invalidLineCount++] = lineNumber;
-						}
-					}
-				}
-				UpdateCsvQuoteState(row, inQuotedRecord);
-				contents[end] = savedTerminator;
-			}
-
-			if (lineEnd == std::wstring::npos) break;
-			lineStart = lineEnd + 1;
-			if (contents[lineEnd] == 13 && lineStart < contentLength && contents[lineStart] == 10) ++lineStart;
-		}
+		currentCsv = std::move(input);
+		wcscpy_s(g_szFilePath, _countof(g_szFilePath), szFile);
+		SetWindowText(g_hEditPath, g_szFilePath);
+		EnableWindow(g_hBtnOpenFolder, TRUE);
+		CommitImport(hWnd,std::move(result),onImported);
 	} catch (const std::bad_alloc&) {
-		MessageBox(hWnd, L"Not enough memory to read or calculate the file. Existing data was kept.", L"Error", MB_ICONERROR);
-		return;
-	}
-
-	if (importedCount == 0) {
-		WCHAR errorMessage[512];
-		int written = swprintf_s(errorMessage, _countof(errorMessage),
-			L"No valid rows found. Skipped %d row(s); marked invalid: %d; unclear note: %d. Existing data was kept.",
-			invalidCount, rejectedAnnotationCount, unclearAnnotationCount);
-		if (invalidCount > 0 && written > 0 && static_cast<size_t>(written) < _countof(errorMessage)) {
-			int appended = swprintf_s(errorMessage + written, _countof(errorMessage) - written, L" Lines:");
-			if (appended > 0) written += appended;
-			for (int i = 0; i < invalidLineCount && written > 0 && static_cast<size_t>(written) < _countof(errorMessage); ++i) {
-				appended = swprintf_s(errorMessage + written, _countof(errorMessage) - written, L" %d", invalidLines[i]);
-				if (appended <= 0) break;
-				written += appended;
-			}
-			if (invalidCount > invalidLineCount && written > 0 && static_cast<size_t>(written) < _countof(errorMessage)) {
-				swprintf_s(errorMessage + written, _countof(errorMessage) - written, L" ...");
-			}
-		}
-		MessageBox(hWnd, errorMessage, L"Import failed", MB_OK | MB_ICONERROR);
-		return;
-	}
-
-	g_records = std::move(importedRecords);
-	wcscpy_s(g_szFilePath, _countof(g_szFilePath), szFile);
-	SetWindowText(g_hEditPath, g_szFilePath);
-	EnableWindow(g_hBtnOpenFolder, TRUE);
-	ListView_DeleteAllItems(g_hListData);
-	if (!AddToListView(g_hListData, g_records)) {
-		MessageBox(hWnd, L"The data was imported, but the list could not display every row. Calculation still includes all imported records.", L"Display warning", MB_OK | MB_ICONWARNING);
-	}
-	CalculateAvg(hWnd);
-
-	WCHAR msg[512];
-	int written = swprintf_s(msg, _countof(msg),
-		L"Imported %d record(s), including %d with informational notes; skipped %d row(s). Marked invalid: %d; unclear note: %d.",
-		importedCount, informationalAnnotationCount, invalidCount, rejectedAnnotationCount, unclearAnnotationCount);
-	if (invalidCount > 0 && written > 0 && static_cast<size_t>(written) < _countof(msg)) {
-		int appended = swprintf_s(msg + written, _countof(msg) - written, L" Lines:");
-		if (appended > 0) written += appended;
-		for (int i = 0; i < invalidLineCount && written > 0 && static_cast<size_t>(written) < _countof(msg); ++i) {
-			appended = swprintf_s(msg + written, _countof(msg) - written, L" %d", invalidLines[i]);
-			if (appended <= 0) break;
-			written += appended;
-		}
-		if (invalidCount > invalidLineCount && written > 0 && static_cast<size_t>(written) < _countof(msg)) {
-			swprintf_s(msg + written, _countof(msg) - written, L" ...");
-		}
-		MessageBox(hWnd, msg, L"Import completed with warnings", MB_OK | MB_ICONWARNING);
-	} else {
-		MessageBox(hWnd, msg, L"Import complete", MB_OK | MB_ICONINFORMATION);
+		MessageBox(hWnd,lang::memory(),lang::error(),MB_ICONERROR);
 	}
 }
 
@@ -1237,18 +1618,329 @@ static bool BuildExplorerSelectArguments(const std::wstring& filePath, std::wstr
 void OpenCsvFolder(HWND hWnd) {
 	std::wstring arguments;
 	if (!BuildExplorerSelectArguments(g_szFilePath, arguments)) {
-		MessageBox(hWnd, L"Import a CSV file first.", L"Information", MB_OK | MB_ICONINFORMATION);
+		MessageBox(hWnd, lang::importFirst(), lang::info(), MB_OK | MB_ICONINFORMATION);
 		return;
 	}
 	if (reinterpret_cast<INT_PTR>(ShellExecuteW(hWnd, L"open", L"explorer.exe", arguments.c_str(), nullptr, SW_SHOWNORMAL)) <= 32) {
-		MessageBox(hWnd, L"Unable to open the folder containing the CSV file.", L"Error", MB_OK | MB_ICONERROR);
+		MessageBox(hWnd, lang::folderError(), lang::error(), MB_OK | MB_ICONERROR);
 	}
 }
 
-static bool FormatListValue(const std::wstring& value, std::wstring& formatted) {
+bool ApplyHistory(const std::wstring& from,const std::wstring& to,bool current) {
+	for(auto& r:g_records) {r.historical.clear();r.rateInfo.clear();r.rateValue.clear();}
+	if(to.empty() || g_records.empty() || (from==to && g_records.front().currency.empty())) return false;
+	auto keyFor=[&](const FuelRecord& r){return (current?L"":r.date)+(r.currency.empty()?from:r.currency);};
+	std::map<std::wstring,BigDecimal> ratios;
+	std::map<std::wstring,std::wstring> info;
+	bool ready=true;
+	for(auto& r:g_records) {
+		const auto& source=r.currency.empty()?from:r.currency;
+		if(!current && r.date.empty() && source!=to) return false;
+		auto key=keyFor(r);
+		if(ratios.contains(key)) continue;
+		auto q=current || source==to ? fx::Get(source,to) : fx::Historical(r.date,source,to);
+		BigDecimal a,b;
+		if(!q.available || !BigDecimal::ParseValue(q.fromRate,a) || !BigDecimal::ParseValue(q.toRate,b)
+			|| !BigDecimal::Divide(b,a,ratios[key])) ready=false;
+		else info[key]=L"1 "+source+L" = "+ratios.at(key).ExactValue()+L" "+to+
+			(source==to ? L"" : (current?L"  ·  "+q.status+L"  ":L"  ·  Currency API / ")+q.attribution);
+	}
+	if(!ready) return false;
+	for(auto& r:g_records) {
+		BigDecimal amount,value;
+		auto key=keyFor(r);
+		if(!BigDecimal::ParseValue(r.amount,amount) || !BigDecimal::Multiply(amount,ratios.at(key),value)) {
+			for(auto& row:g_records) {row.historical.clear();row.rateValue.clear();row.rateInfo.clear();}
+			return false;
+		}
+		r.historical=value.ToString();
+		r.rateValue=ratios.at(key).ToString();
+		r.rateInfo=info.at(key);
+	}
+	return true;
+}
+
+// Keep the imported amounts unchanged. Only convert at the display boundary.
+static std::wstring displayCurrency = L"CNY";
+static lang::Language displayLanguage = lang::Language::English;
+static std::wstring displayRegion;
+static BigDecimal displayRate;
+static bool conversionActive = false;
+static bool displayMiles = false;
+static bool originalMiles = false;
+static std::wstring exactSummary;
+
+const std::wstring& ExactSummary() { return exactSummary; }
+
+std::wstring ExactCell(size_t index, int column) {
+	if (index >= g_records.size() || (column != 0 && column != 1)) return {};
+	const auto& record = g_records[index];
+	BigDecimal number, converted;
+	if (!BigDecimal::ParseValue(column ? record.DisplayAmount() : record.mileage, number)) return {};
+	if (!column)
+		return number.ToMileage(displayMiles, originalMiles, true) + (displayMiles ? L" mi" : L" km");
+	if (conversionActive && !BigDecimal::Multiply(number, displayRate, converted)) return {};
+	return (conversionActive ? converted : number).ExactValue() + L" " + (displayCurrency==L"MIX"?record.currency:displayCurrency);
+}
+
+// Quote each cell and neutralize formulas before a spreadsheet interprets text.
+static std::string ReportLine(const std::vector<std::wstring>& fields) {
+	std::wstring text;
+	for(const auto& field:fields) {
+		if(!text.empty()) text+=L',';
+		text+=L'"';
+		auto pos=field.find_first_not_of(L" \t\r\n\u3000\ufeff");
+		if(pos!=field.npos && wcschr(L"=+-@＝＋－＠",field[pos])) text+=L'\'';
+		for(auto ch:field) {if(ch==L'"') text+=ch; text+=ch;}
+		text+=L'"';
+	}
+	text+=L"\r\n";
+	const int size=WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,text.data(),static_cast<int>(text.size()),nullptr,0,nullptr,nullptr);
+	if(size<=0) throw std::runtime_error("UTF-8");
+	std::string bytes(size,0);
+	if(!WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,text.data(),static_cast<int>(text.size()),bytes.data(),size,nullptr,nullptr))
+		throw std::runtime_error("UTF-8");
+	return bytes;
+}
+
+static void WriteReport(std::ostream& file,const std::wstring& source,const std::wstring& rateInfo,bool privacy=false,bool numeric=false) {
+	using lang::Text;
+	static constexpr Text vehicle{L"Vehicle",L"车辆",L"車輛",L"車両",L"차량",L"Véhicule",L"Fahrzeug",L"Vehículo",L"Автомобиль"};
+	static constexpr Text day{L"Date",L"日期",L"日期",L"日付",L"날짜",L"Date",L"Datum",L"Fecha",L"Дата"};
+	static constexpr Text clockLabel{L"Time",L"时间",L"時間",L"時刻",L"시간",L"Heure",L"Uhrzeit",L"Hora",L"Время"};
+	static constexpr Text rates{L"Rate and source",L"汇率及来源",L"匯率及來源",L"レートと取得元",L"환율 및 출처",L"Taux et source",L"Kurs und Quelle",L"Tipo y fuente",L"Курс и источник"};
+	static constexpr Text result{L"Result",L"计算结果",L"計算結果",L"計算結果",L"계산 결과",L"Résultat",L"Ergebnis",L"Resultado",L"Результат"};
+	static constexpr Text notes{L"Notes",L"备注",L"備註",L"備考",L"비고",L"Remarques",L"Hinweise",L"Notas",L"Примечания"};
+	static constexpr Text raw{L"Original row",L"原始行",L"原始列",L"元の行",L"원본 행",L"Ligne source",L"Originalzeile",L"Fila original",L"Исходная строка"};
+	file<<"\xEF\xBB\xBF";
+	auto report=[&](std::vector<std::wstring> cells) {
+		if(privacy) {
+			cells.erase(cells.begin()+12);
+			cells.erase(cells.begin()+3,cells.begin()+5);
+		}
+		file<<ReportLine(cells);
+	};
+	std::map<int,std::wstring> warnings;
+	for(auto& issue:currentReport.warnings) {
+		auto& note=warnings[issue.line.number];
+		if(!note.empty()) note+=L" / ";
+		note+=issue.reason==&lang::longTrip ? std::wstring(lang::alertReached())+L" ≥ "+currentCsv.options.limit+L" km" : (*issue.reason)();
+	}
+	if(numeric) {
+		auto emit=[&](std::vector<std::wstring> cells) {
+			if(privacy) cells.erase(cells.begin()+3);
+			file<<ReportLine(cells);
+		};
+		emit({L"#",day(),clockLabel(),vehicle(),lang::sourceDistance(),L"CSV "+std::wstring(lang::distanceUnit()),
+			L"CSV "+std::wstring(lang::csvCost()),lang::source(),lang::csvDistance(),lang::distanceUnit(),lang::csvCost(),lang::moneyUnit(),
+			L"FX",rates(),lang::startDay(),lang::dayShare(),lang::allDays(),notes()});
+		auto decimal=[](const std::wstring& value) {
+			BigDecimal v;
+			if(!BigDecimal::ParseValue(value,v)) throw std::runtime_error("number");
+			return v;
+		};
+		const auto factor=decimal(L"1.609344");
+		for(const auto& r:g_records) {
+			auto distance=decimal(r.mileage),amount=decimal(r.DisplayAmount());
+			BigDecimal converted;
+			if(displayMiles!=originalMiles) {
+				if(!(displayMiles?BigDecimal::Divide(distance,factor,converted):BigDecimal::Multiply(distance,factor,converted)))
+					throw std::runtime_error("distance");
+				distance=std::move(converted);
+			}
+			if(conversionActive) {
+				if(!BigDecimal::Multiply(amount,displayRate,converted)) throw std::runtime_error("amount");
+				amount=std::move(converted);
+			}
+			const auto& currency=r.currency.empty()?source:r.currency;
+			auto rate=r.rateValue.empty()?(conversionActive?displayRate.NumericValue():L"1"):decimal(r.rateValue).NumericValue();
+			emit({std::to_wstring(r.line),r.date,r.clock,r.vehicle,decimal(r.sourceReading).NumericValue(),
+				(r.explicitUnit?r.miles:originalMiles)?L"mi":L"km",decimal(r.sourceAmount).NumericValue(),currency,
+				distance.NumericValue(),displayMiles?L"mi":L"km",amount.NumericValue(),displayCurrency==L"MIX"?currency:displayCurrency,
+				rate,r.rateInfo.empty()?rateInfo:r.rateInfo,r.startDate,std::to_wstring(r.includedDays),std::to_wstring(r.totalDays),warnings[r.line]});
+		}
+		return;
+	}
+	report({L"#",day(),clockLabel(),std::wstring(L"CSV ")+vehicle(),vehicle(),
+		lang::sourceDistance(),L"CSV "+std::wstring(lang::csvCost()),lang::source(),lang::csvDistance(),lang::csvCost(),
+		rates(),notes(),raw()});
+	std::map<int,CsvLine> originals;
+	if(!privacy) for(auto& r:g_records) originals.emplace(r.line,CsvLine{});
+	size_t pos=0; int line=0;
+	while(!privacy && pos<currentCsv.text.size()) {
+		auto row=NextLine(currentCsv.text,pos,line);
+		if(auto it=originals.find(row.number);it!=originals.end()) it->second=row;
+	}
+	auto readable=[](const std::wstring& value){
+		BigDecimal v;
+		return BigDecimal::ParseValue(value,v)?v.ExactValue():value;
+	};
+	for(size_t i=0;i<g_records.size();++i) {
+		const auto& r=g_records[i];
+		const auto& code=r.currency.empty()?source:r.currency;
+		const auto origin=originals.find(r.line);
+		if(r.includedDays!=r.totalDays) warnings[r.line]+=std::wstring(L" ≈ ")+lang::estimateDays()+L" "+
+			std::to_wstring(r.includedDays)+L"/"+std::to_wstring(r.totalDays);
+		report({std::to_wstring(r.line),r.date,r.clock,r.sourceVehicle,r.vehicle,
+			readable(r.sourceReading)+((r.explicitUnit?r.miles:originalMiles) ? L" mi":L" km"),
+			readable(r.sourceAmount),code,ExactCell(i,0),ExactCell(i,1),
+			r.rateInfo.empty()?rateInfo:r.rateInfo,warnings[r.line],
+			origin==originals.end()?L"":std::wstring(origin->second.Text(currentCsv.text))});
+	}
+	if(!privacy) for(const auto& warning:currentReport.warnings) {
+		if(warning.reason!=&lang::rebase) continue;
+		file<<ReportLine({std::to_wstring(warning.line.number),L"",L"",L"",L"",L"",L"",L"",L"",L"",L"",
+			lang::rebase(),std::wstring(warning.line.Text(currentCsv.text))});
+	}
+	if(!privacy && currentCsv.options.period.empty() && currentCsv.options.selected.empty()) for(auto& issue:currentReport.issues) {
+		file<<ReportLine({std::to_wstring(issue.line.number),L"",L"",L"",L"",L"",L"",L"",L"",L"",L"",
+			std::wstring((*issue.reason)())+L" "+warnings[issue.line.number],std::wstring(issue.line.Text(currentCsv.text))});
+	}
+	std::wstring total=displayCurrency==L"MIX"?lang::mixedTotal():ExactSummary();
+	std::replace(total.begin(),total.end(),L'\n',L' ');
+	report({result(),currentCsv.options.period,L"",L"",L"",L"",L"",L"",total,L"",L"",L"",L""});
+}
+
+void ExportResults(HWND owner,const std::wstring& source,const std::wstring& rateInfo,bool privacy,bool numeric) {
+	WCHAR path[MAX_PATH]=L"fuel-results.csv",tmp[MAX_PATH]{};
+	if(privacy || numeric) wcscpy_s(path,privacy?(numeric?L"fuel-private-data.csv":L"fuel-private.csv"):L"fuel-data.csv");
+	OPENFILENAMEW picker{sizeof(OPENFILENAMEW)};
+	picker.hwndOwner=owner;picker.lpstrFile=path;picker.nMaxFile=MAX_PATH;
+	picker.lpstrFilter=lang::filter();picker.lpstrDefExt=L"csv";picker.lpstrTitle=lang::exportFile();
+	picker.Flags=OFN_OVERWRITEPROMPT|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR;
+	if(!GetSaveFileNameW(&picker)) return;
+	try {
+		const std::filesystem::path target(path);
+		if(!ValidDropPath(path) || !_wcsicmp(path,g_szFilePath) ||
+			(std::filesystem::exists(target) && std::filesystem::exists(g_szFilePath) && std::filesystem::equivalent(target,g_szFilePath)) ||
+			!GetTempFileNameW(target.parent_path().c_str(),L"fcr",0,tmp)) throw std::runtime_error("path");
+		std::ofstream file(tmp,std::ios::binary);
+		file.exceptions(std::ios::failbit|std::ios::badbit);
+		WriteReport(file,source,rateInfo,privacy,numeric);
+		file.close();
+		if(!MoveFileExW(tmp,path,MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)) throw std::runtime_error("save");
+	} catch(const std::exception&) {
+		if(tmp[0]) DeleteFileW(tmp);
+		MessageBoxW(owner,lang::exportFail(),lang::exportFile(),MB_ICONERROR);
+	}
+}
+
+std::wstring AmountHeading() {
+	if(displayCurrency==L"MIX") return lang::mixed();
+	if (displayCurrency == L"CNY") return lang::amount();
+	return std::wstring(lang::amountLabel()) + L" (" + displayCurrency + L")";
+}
+
+static int CurrencyDecimals(const std::wstring& currency) {
+	return currency == L"JPY" || currency == L"KRW" ? 0 : 2;
+}
+
+static bool FormatAmount(const std::wstring& value, const BigDecimal& rate, bool convert, int places, std::wstring& text) {
+	BigDecimal amount, converted;
+	if (!BigDecimal::ParseValue(value, amount)) return false;
+	if (convert && !BigDecimal::Multiply(amount, rate, converted)) return false;
+	text = (convert ? converted : amount).ToMoney(places);
+	return true;
+}
+
+static std::vector<std::wstring> FleetReport(bool rates) {
+	if(displayCurrency==L"MIX") return {lang::mixedTotal()};
+	struct Totals { BigDecimal distance,cost; size_t count=0; };
+	std::map<std::wstring,Totals> totals;
+	std::vector<std::wstring> rows;
+	for(const auto& record:g_records) {
+		const auto vehicle=record.vehicle.empty()?L"—":record.vehicle;
+		if(rates) {
+			BigDecimal before,after;
+			if(!BigDecimal::ParseValue(record.amount,before) || !BigDecimal::ParseValue(record.DisplayAmount(),after))
+				return {lang::resources()};
+			rows.push_back(L"#"+std::to_wstring(record.line)+L"  "+vehicle+L"  "+record.date+L" "+record.clock+
+				L"\r\n"+record.rateInfo+L"\r\n"+before.ExactValue()+L" → "+after.ExactValue()+L" "+displayCurrency);
+			continue;
+		}
+		auto& t=totals[record.vehicle];
+		BigDecimal distance,cost,converted,nextDistance,nextCost;
+		if(!BigDecimal::ParseValue(record.mileage,distance) || !BigDecimal::ParseValue(record.DisplayAmount(),cost) ||
+			(conversionActive && !BigDecimal::Multiply(cost,displayRate,converted))) return {lang::resources()};
+		if(conversionActive) cost=std::move(converted);
+		if(!t.distance.CanAddWithinCalculationLimit(distance,kMaxCalculationDigits) ||
+			!t.cost.CanAddWithinCalculationLimit(cost,kMaxCalculationDigits) ||
+			!BigDecimal::Add(t.distance,distance,nextDistance) || !BigDecimal::Add(t.cost,cost,nextCost)) return {lang::resources()};
+		t.distance=std::move(nextDistance); t.cost=std::move(nextCost); ++t.count;
+	}
+	for(auto& [vehicle,t]:totals) {
+		BigDecimal avg;
+		if(!t.cost.CanDivideWithinCalculationLimit(t.distance,kMaxCalculationDigits) ||
+			!BigDecimal::Divide(t.cost,t.distance,avg)) return {lang::resources()};
+		if(displayMiles!=originalMiles) {
+			BigDecimal factor,adjusted;
+			BigDecimal::ParseValue(L"1.609344",factor);
+			if(!(displayMiles ? BigDecimal::Multiply(avg,factor,adjusted) : BigDecimal::Divide(avg,factor,adjusted)))
+				return {lang::resources()};
+			avg=std::move(adjusted);
+		}
+		const int places=CurrencyDecimals(displayCurrency);
+		const std::wstring unit=displayMiles?L"mi":L"km";
+		rows.push_back((vehicle.empty()?L"—":vehicle)+L"   ·   "+lang::csvRows()+L" "+std::to_wstring(t.count)+
+			L"\r\n"+t.distance.ToMileage(displayMiles,originalMiles)+L" "+unit+L"   ·   "+
+			t.cost.ToMoney(places)+L" "+displayCurrency+L"   ·   "+avg.ToMoney(places)+L" "+displayCurrency+L"/"+unit);
+	}
+	return rows;
+}
+
+void ShowFleet(HWND owner,bool rates) {
+	try {
+		CsvReview view{currentCsv,currentReport,true};
+		view.reportTitle=rates?lang::audit():lang::fleet();
+		view.report=FleetReport(rates);
+		view.Show(owner);
+	} catch(const std::bad_alloc&) { MessageBox(owner,lang::memory(),lang::error(),MB_ICONERROR); }
+}
+
+static bool FormatListValue(const std::wstring& value, std::wstring& formatted, bool miles = false, bool sourceMiles = false);
+
+bool SetDisplayRate(HWND list, const std::wstring& currency, const std::wstring& toRate, const std::wstring& fromRate, bool miles, bool sourceMiles) {
+	BigDecimal next, to, from;
+	if (!BigDecimal::ParseValue(toRate, to) || !BigDecimal::ParseValue(fromRate, from) ||
+		to.IsNegative() || from.IsNegative() || to.IsZero() || from.IsZero() ||
+		!BigDecimal::Divide(to, from, next)) return false;
+	const bool convert = next.ToString() != L"1";
+	const bool refreshDistance = displayMiles != miles || originalMiles != sourceMiles ||
+		displayLanguage != lang::current || displayRegion != lang::region;
+	if (!refreshDistance && displayCurrency == currency && conversionActive == convert &&
+		(g_records.empty() || (g_records.front().currency.empty() && g_records.front().historical.empty())) &&
+		(!convert || next.ToString() == displayRate.ToString())) return true;
+	try {
+		const int count = list ? ListView_GetItemCount(list) : 0;
+		if (count < 0 || static_cast<size_t>(count) > g_records.size()) return false;
+		std::vector<std::wstring> amounts(count);
+		std::vector<std::wstring> mileages(refreshDistance ? count : 0);
+		for (int i = 0; i < count; ++i) {
+			if (!mileages.empty() && !FormatListValue(g_records[i].mileage, mileages[i], miles, sourceMiles)) return false;
+			if (!FormatAmount(g_records[i].DisplayAmount(), next, convert, CurrencyDecimals(currency==L"MIX"?g_records[i].currency:currency), amounts[i])) return false;
+			if(currency==L"MIX") amounts[i]+=L" "+g_records[i].currency;
+		}
+		displayCurrency = currency;
+		displayLanguage = lang::current;
+		displayRegion = lang::region;
+		displayMiles = miles;
+		originalMiles = sourceMiles;
+		displayRate = std::move(next);
+		conversionActive = convert;
+		for (int i = 0; i < count; ++i) {
+			if (!mileages.empty()) ListView_SetItemText(list, i, 0, mileages[i].data());
+			ListView_SetItemText(list, i, 1, amounts[i].data());
+		}
+		return true;
+	} catch (const std::bad_alloc&) {
+		return false;
+	}
+}
+
+static bool FormatListValue(const std::wstring& value, std::wstring& formatted, bool miles, bool sourceMiles) {
 	BigDecimal decimal;
 	if (!BigDecimal::ParseValue(value, decimal)) return false;
-	formatted = decimal.ToDisplayString();
+	formatted = decimal.ToMileage(miles, sourceMiles);
 	return true;
 }
 
@@ -1258,8 +1950,9 @@ bool AddToListView(HWND hListView, const std::vector<FuelRecord>& records) {
 	try {
 		for (size_t i = 0; i < records.size(); ++i) {
 			std::wstring mileageText, amountText;
-			if (!FormatListValue(records[i].mileage, mileageText) ||
-				!FormatListValue(records[i].amount, amountText)) return false;
+			if (!FormatListValue(records[i].mileage, mileageText, displayMiles, originalMiles) ||
+				!FormatAmount(records[i].DisplayAmount(), displayRate, conversionActive, CurrencyDecimals(displayCurrency==L"MIX"?records[i].currency:displayCurrency), amountText)) return false;
+			if(displayCurrency==L"MIX") amountText+=L" "+records[i].currency;
 
 			LVITEM lvi = {};
 			lvi.mask = LVIF_TEXT;
@@ -1285,8 +1978,10 @@ bool AddToListView(HWND hListView, const std::vector<FuelRecord>& records) {
 
 // 计算平均油耗
 void CalculateAvg(HWND hWnd) {
+	exactSummary.clear();
+	if(displayCurrency==L"MIX"){SetWindowTextW(g_hStaticResult,lang::mixedTotal());return;}
 	if (g_records.empty()) {
-		MessageBox(hWnd, L"Please import CSV file first", L"Information", MB_ICONINFORMATION);
+		MessageBox(hWnd, lang::importFirst(), lang::info(), MB_ICONINFORMATION);
 		return;
 	}
 
@@ -1294,22 +1989,22 @@ void CalculateAvg(HWND hWnd) {
 		BigDecimal totalMileage, totalAmount;
 		for (const FuelRecord& record : g_records) {
 			BigDecimal mileage, amount, nextMileage, nextAmount;
-			if (!BigDecimal::ParseValue(record.mileage, mileage) || !BigDecimal::ParseValue(record.amount, amount)) {
-				SetWindowText(g_hStaticResult, L"Average: could not represent the totals with available system resources");
+			if (!BigDecimal::ParseValue(record.mileage, mileage) || !BigDecimal::ParseValue(record.DisplayAmount(), amount)) {
+				SetWindowText(g_hStaticResult, lang::totalResources());
 				return;
 			}
 			if (!totalMileage.CanAddWithinCalculationLimit(mileage, kMaxCalculationDigits) ||
 				!totalAmount.CanAddWithinCalculationLimit(amount, kMaxCalculationDigits)) {
-				SetWindowText(g_hStaticResult, L"Average: totals exceed the supported decimal precision (4,096 digits)");
+				SetWindowText(g_hStaticResult, lang::totalPrecision());
 				return;
 			}
 			if (!BigDecimal::Add(totalMileage, mileage, nextMileage) || !BigDecimal::Add(totalAmount, amount, nextAmount)) {
-				SetWindowText(g_hStaticResult, L"Average: could not represent the totals with available system resources");
+				SetWindowText(g_hStaticResult, lang::totalResources());
 				return;
 			}
 			if (!nextMileage.IsWithinCalculationLimit(kMaxCalculationDigits) ||
 				!nextAmount.IsWithinCalculationLimit(kMaxCalculationDigits)) {
-				SetWindowText(g_hStaticResult, L"Average: totals exceed the supported decimal precision (4,096 digits)");
+				SetWindowText(g_hStaticResult, lang::totalPrecision());
 				return;
 			}
 			totalMileage = std::move(nextMileage);
@@ -1317,28 +2012,68 @@ void CalculateAvg(HWND hWnd) {
 		}
 
 		if (totalMileage.IsZero()) {
-			SetWindowText(g_hStaticResult, L"Average: Total mileage is 0, cannot calculate");
+			SetWindowText(g_hStaticResult, lang::zero());
 			return;
 		}
 		BigDecimal average;
 		if (!totalAmount.CanDivideWithinCalculationLimit(totalMileage, kMaxCalculationDigits)) {
-			SetWindowText(g_hStaticResult, L"Average: result exceeds the supported decimal precision (4,096 digits)");
+			SetWindowText(g_hStaticResult, lang::precision());
 			return;
 		}
 		if (!BigDecimal::Divide(totalAmount, totalMileage, average)) {
-			SetWindowText(g_hStaticResult, L"Average: could not represent the result with available system resources");
+			SetWindowText(g_hStaticResult, lang::resources());
 			return;
 		}
 		if (!average.IsWithinCalculationLimit(kMaxCalculationDigits)) {
-			SetWindowText(g_hStaticResult, L"Average: result exceeds the supported decimal precision (4,096 digits)");
+			SetWindowText(g_hStaticResult, lang::precision());
 			return;
 		}
-		const std::wstring averageText = average.ToDisplayString();
-		const std::wstring result = L"Average: " + averageText + L" Yuan/km (Total: " + totalMileage.ToDisplayString() +
-			L"km, Cost: " + totalAmount.ToDisplayString() + L"Yuan)";
-		SetWindowText(g_hStaticResult, result.c_str());
+		std::wstring unit = lang::unit(), suffix = lang::yuan();
+		if (conversionActive) {
+			BigDecimal convertedTotal, convertedAverage;
+			if (!BigDecimal::Multiply(totalAmount, displayRate, convertedTotal) ||
+				!BigDecimal::Multiply(average, displayRate, convertedAverage)) {
+				SetWindowText(g_hStaticResult, lang::resources());
+				return;
+			}
+			totalAmount = std::move(convertedTotal);
+			average = std::move(convertedAverage);
+		}
+		if (displayCurrency != L"CNY") {
+			unit = L" " + displayCurrency + (lang::current == lang::Language::Russian ? L"/км" :
+				(lang::current == lang::Language::Traditional || lang::current == lang::Language::Simplified) ? L"/公里" : L"/km");
+			suffix = L" " + displayCurrency + L")";
+		}
+		if (displayMiles != originalMiles) {
+			BigDecimal factor, converted;
+			BigDecimal::ParseValue(L"1.609344", factor);
+			if (!(displayMiles ? BigDecimal::Multiply(average, factor, converted) :
+				BigDecimal::Divide(average, factor, converted))) {
+				SetWindowText(g_hStaticResult, lang::resources());
+				return;
+			}
+			average = std::move(converted);
+		}
+		if (displayMiles) {
+			unit.resize(unit.find_last_of(L'/') + 1);
+			unit += lang::current == lang::Language::Simplified || lang::current == lang::Language::Traditional ?
+				L"英里" : lang::current == lang::Language::Russian ? L"милю" : L"mi";
+		}
+		const int places = CurrencyDecimals(displayCurrency);
+		exactSummary = lang::average() + average.ExactValue() + unit + L"\n" + lang::total() +
+			totalMileage.ToMileage(displayMiles, originalMiles, true) + (displayMiles ? lang::mileCost() : lang::cost()) +
+			totalAmount.ExactValue() + suffix;
+		const std::wstring result = lang::average() + average.ToMoney(places) + unit + lang::total() +
+			totalMileage.ToMileage(displayMiles, originalMiles) + (displayMiles ? lang::mileCost() : lang::cost()) + totalAmount.ToMoney(places) + suffix;
+		if(!currentCsv.options.period.empty() || !currentCsv.options.selected.empty()) {
+			std::wstring scope=currentCsv.options.prorate?L"≈ ":L"";
+			scope+=currentCsv.options.period;
+			if(!currentCsv.options.selected.empty()) scope+=L"  "+std::wstring(lang::pickCars())+L" "+std::to_wstring(currentCsv.options.selected.size());
+			SetWindowTextW(g_hStaticResult,(scope+L"  ·  "+result).c_str());
+		}
+		else SetWindowText(g_hStaticResult, result.c_str());
 	} catch (const std::bad_alloc&) {
-		SetWindowText(g_hStaticResult, L"Average: not enough memory to calculate totals");
+		SetWindowText(g_hStaticResult, lang::totalMemory());
 	}
 }
 

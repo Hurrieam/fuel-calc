@@ -1,0 +1,18 @@
+﻿日期时间,单位,币种,Mileage(km),Amount(CNY)
+2025-01-01 01:30 下午,km,CNY,100,50
+日期時間,單位,幣別,Mileage(km),Amount(CNY)
+2025-01-02 01:30 下午,km,CNY,101,50
+日時,単位,通貨,Mileage(km),Amount(CNY)
+2025-01-03 01:30 午後,km,CNY,102,50
+일시,단위,통화,Mileage(km),Amount(CNY)
+2025-01-04 01:30 오후,km,CNY,103,50
+Date et heure,Unité,Devise,Mileage(km),Amount(CNY)
+2025-01-05 01:30 après-midi,km,CNY,104,50
+Datum und Uhrzeit,Einheit,Währung,Mileage(km),Amount(CNY)
+2025-01-06 01:30 nachm.,km,CNY,105,50
+Fecha y hora,Unidad,Moneda,Mileage(km),Amount(CNY)
+2025-01-07 01:30 p. m.,km,CNY,106,50
+Дата и время,Единица,Валюта,Mileage(km),Amount(CNY)
+2025-01-08 01:30 после полудня,km,CNY,107,50
+TIMESTAMP,UNIT,CURRENCY,Mileage(km),Amount(CNY)
+2025-01-09 01:30 Ｐm,km,CNY,108,50

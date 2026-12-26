@@ -138,23 +138,150 @@
       <EnableSegmentHeap>true</EnableSegmentHeap>
     </Manifest>
   </ItemDefinitionGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
+  </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="fuel.cpp" />
     <ClCompile Include="main.cpp" />
+    <ClCompile Include="rates.cpp" />
   </ItemGroup>
   <ItemGroup>
     <None Include="..\1.csv" />
     <None Include="..\readme.md" />
+    <None Include="..\docs\README.zh-TW.md" />
+    <None Include="..\docs\README.en.md" />
+    <None Include="..\docs\README.ja.md" />
+    <None Include="..\docs\README.ko.md" />
+    <None Include="..\docs\README.fr.md" />
+    <None Include="..\docs\README.de.md" />
+    <None Include="..\docs\README.es.md" />
+    <None Include="..\docs\README.ru.md" />
     <None Include="..\test-big-numbers.csv" />
     <None Include="..\test-fullwidth.csv" />
+    <None Include="..\tests\fixtures\currency-fullwidth.csv" />
+    <None Include="..\tests\fixtures\currency-excel.csv" />
+    <None Include="..\tests\fixtures\currency-mixed-width.csv" />
     <None Include="..\test-large-numbers.csv" />
     <None Include="..\test-semicolon.csv" />
     <None Include="..\test-tab.csv" />
     <None Include="..\test.csv" />
+    <None Include="..\tests\fixtures\annotations-zh-CN.csv" />
+    <None Include="..\tests\fixtures\annotations-zh-TW.csv" />
+    <None Include="..\tests\fixtures\annotations-en.csv" />
+    <None Include="..\tests\fixtures\annotations-width.csv" />
+    <None Include="..\tests\fixtures\distance-miles-zh.csv" />
+    <None Include="..\tests\fixtures\distance-km-cny.csv" />
+    <None Include="..\tests\fixtures\distance-km-en.csv" />
+    <None Include="..\tests\fixtures\distance-implicit-en.csv" />
+    <None Include="..\tests\fixtures\distance-no-header.csv" />
+    <None Include="..\tests\fixtures\regional-de.csv" />
+    <None Include="..\tests\fixtures\regional-fr.csv" />
+    <None Include="..\tests\fixtures\regional-fullwidth.csv" />
+    <None Include="..\tests\fixtures\regional-groups.csv" />
+    <None Include="..\tests\fixtures\regional-excel.csv" />
+    <None Include="..\tests\fixtures\regional-ambiguous.csv" />
+    <None Include="..\tests\fixtures\regional-mixed.csv" />
+    <None Include="..\tests\fixtures\invalid-unit.csv" />
+    <None Include="..\tests\fixtures\invalid-currency.csv" />
+    <None Include="..\tests\fixtures\conflict-units.csv" />
+    <None Include="..\tests\fixtures\hover-exact.csv" />
+    <None Include="..\tests\fixtures\regional-macao.csv" />
+    <None Include="..\tests\fixtures\numbers-four-digit.csv" />
+    <None Include="..\tests\fixtures\numbers-header-en.csv" />
+    <None Include="..\tests\fixtures\numbers-header-fr.csv" />
+    <None Include="..\tests\fixtures\numbers-later.csv" />
+    <None Include="..\tests\fixtures\numbers-columns.csv" />
+    <None Include="..\tests\fixtures\numbers-conflict.csv" />
+    <None Include="..\tests\fixtures\numbers-unknown.csv" />
+    <None Include="..\tests\fixtures\review-scientific.csv" />
+    <None Include="..\tests\fixtures\review-columns.csv" />
+    <None Include="..\tests\fixtures\review-sep-upper.csv" />
+    <None Include="..\tests\fixtures\review-sep-case.csv" />
+    <None Include="..\tests\fixtures\smart-reverse.csv" />
+    <None Include="..\tests\fixtures\smart-languages.csv" />
+    <None Include="..\tests\fixtures\smart-extras.csv" />
+    <None Include="..\tests\fixtures\smart-duplicate-header.csv" />
+    <None Include="..\tests\fixtures\smart-odometer.csv" />
+    <None Include="..\tests\fixtures\smart-rollback.csv" />
+    <None Include="..\tests\fixtures\smart-duplicates.csv" />
+    <None Include="..\tests\fixtures\smart-symbol.csv" />
+    <None Include="..\tests\fixtures\trip-fleet.csv" />
+    <None Include="..\tests\fixtures\trip-match.csv" />
+    <None Include="..\tests\fixtures\trip-notes.csv" />
+    <None Include="..\tests\fixtures\log-clock.csv" />
+    <None Include="..\tests\fixtures\log-reset.csv" />
+    <None Include="..\tests\fixtures\log-dates.csv" />
+    <None Include="..\tests\fixtures\log-fleet.csv" />
+    <None Include="..\tests\fixtures\log-archive.csv" />
+    <None Include="..\tests\fixtures\log-invalid.csv" />
+    <None Include="..\tests\fixtures\log-languages.csv" />
+    <None Include="..\tests\fixtures\time-iso.csv" />
+    <None Include="..\tests\fixtures\time-twelve.csv" />
+    <None Include="..\tests\fixtures\time-gap.csv" />
+    <None Include="..\tests\fixtures\time-far.csv" />
+    <None Include="..\tests\fixtures\time-units.csv" />
+    <None Include="..\tests\fixtures\time-cache.csv" />
+    <None Include="..\tests\fixtures\time-swap.csv" />
+    <None Include="..\tests\fixtures\time-languages.csv" />
+    <None Include="..\tests\fixtures\view-limits.csv" />
+    <None Include="..\tests\fixtures\view-gap.csv" />
+    <None Include="..\tests\fixtures\view-period.csv" />
+    <None Include="..\tests\fixtures\view-aliases.csv" />
+    <None Include="..\tests\fixtures\share-prefs.csv" />
+    <None Include="..\tests\fixtures\share-privacy.csv" />
+    <None Include="..\tests\fixtures\share-numbers.csv" />
+    <None Include="..\tests\fixtures\share-filter.csv" />
+    <None Include="..\tests\fixtures\share-days.csv" />
+    <None Include="..\tests\fixtures\share-leap.csv" />
+    <None Include="..\tests\fixtures\share-languages.csv" />
+    <None Include="..\tests\fixtures\view-export.csv" />
+    <None Include="..\tests\fixtures\view-languages.csv" />
+    <None Include="..\tests\fixtures\trip-history.csv" />
+    <None Include="..\tests\fixtures\trip-invalid.csv" />
+    <None Include="..\tests\fixtures\trip-mixed.csv" />
+    <None Include="..\tests\fixtures\smart-dollar.csv" />
+    <None Include="..\tests\fixtures\smart-joined.csv" />
+    <None Include="..\tests\fixtures\smart-sep-conflict.csv" />
+    <None Include="..\tests\fixtures\smart-legacy-ja.csv" />
+    <None Include="..\tests\fixtures\smart-legacy-ko.csv" />
+    <None Include="..\tests\fixtures\smart-legacy-ru.csv" />
+    <None Include="..\tests\fixtures\smart-legacy-fr.csv" />
+    <None Include="..\tests\fixtures\smart-legacy-zh.csv" />
+    <None Include="..\tests\fixtures\smart-progress.csv" />
+    <None Include="..\tests\fixtures\review-sep-emoji.csv" />
+    <None Include="..\tests\fixtures\review-sep-equals.csv" />
+    <None Include="..\tests\fixtures\review-sep-letters.csv" />
+    <None Include="..\tests\fixtures\review-sep-symbol.csv" />
+    <None Include="..\tests\fixtures\review-sep-none.csv" />
+    <None Include="..\tests\fixtures\review-sep-none-semi.csv" />
+    <None Include="..\tests\fixtures\review-sep-lower.csv" />
+    <None Include="..\tests\fixtures\review-sep.csv" />
+    <None Include="..\tests\fixtures\review-sep-wide.csv" />
+    <None Include="..\tests\fixtures\review-sep-mixed.csv" />
+    <None Include="..\tests\fixtures\review-repeated.csv" />
+    <None Include="..\tests\fixtures\review-conflict.csv" />
+    <None Include="..\tests\fixtures\review-quote.csv" />
+    <None Include="..\tests\fixtures\review-formats.csv" />
+    <None Include="..\tests\fixtures\review-errors.csv" />
+    <None Include="..\tests\fixtures\review-tiny.csv" />
+    <None Include="..\tests\fixtures\review-multiline.csv" />
+    <None Include="..\tests\fixtures\amounts-compact.csv" />
+    <None Include="..\tests\fixtures\annotations-ja.csv" />
+    <None Include="..\tests\fixtures\annotations-ko.csv" />
+    <None Include="..\tests\fixtures\annotations-fr.csv" />
+    <None Include="..\tests\fixtures\annotations-de.csv" />
+    <None Include="..\tests\fixtures\annotations-es.csv" />
+    <None Include="..\tests\fixtures\annotations-ru.csv" />
     <None Include="csv_import_tests.vcxproj" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="csv_review.inl" />
     <ClInclude Include="fuel.h" />
+    <ClInclude Include="language.h" />
+    <ClInclude Include="rates.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">

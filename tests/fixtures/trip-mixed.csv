@@ -1,0 +1,18 @@
+﻿日期,车辆,里程,金额,备注
+2024-03-06,A,100,10,正常
+日期,車輛,里程,金額(CNY),備註
+2024-03-07,A,110,20,作廢
+日付,車両,走行距離,金額(CNY),備考
+2024-03-08,A,120,30,無効
+날짜,차량,주행 거리,금액(CNY),비고
+2024-03-09,A,130,40,무효
+Date,Véhicule,Distance,Coût(CNY),Remarque
+2024-03-10,A,140,50,❌
+Datum,Fahrzeug,Strecke,Kosten(CNY),Bemerkung
+2024-03-11,A,150,60,❌
+Fecha,Vehículo,Distancia,Importe(CNY),Nota
+2024-03-12,A,160,70,❌
+Дата,Автомобиль,Пробег,Сумма(CNY),Примечание
+2024-03-13,A,170,80,❌
+Date,Vehicle,Mileage(km),Amount(CNY),Notes
+2024-03-14,A,180,90,INVALID

@@ -18,6 +18,9 @@
     <ClCompile Include="main.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
+    <ClCompile Include="rates.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
     <ClCompile Include="fuel.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
@@ -29,14 +32,368 @@
     <None Include="..\readme.md">
       <Filter>资源文件</Filter>
     </None>
+    <None Include="..\docs\README.zh-TW.md">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\docs\README.en.md">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\docs\README.ja.md">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\docs\README.ko.md">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\docs\README.fr.md">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\docs\README.de.md">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\docs\README.es.md">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\docs\README.ru.md">
+      <Filter>资源文件</Filter>
+    </None>
     <None Include="csv_import_tests.vcxproj" />
     <None Include="..\test.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\annotations-zh-CN.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\annotations-zh-TW.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\annotations-en.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\annotations-width.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\distance-miles-zh.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\distance-km-cny.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\distance-km-en.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\distance-implicit-en.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\distance-no-header.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\regional-de.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\regional-fr.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\regional-fullwidth.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\regional-groups.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\regional-excel.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\regional-ambiguous.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\regional-mixed.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\invalid-unit.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\invalid-currency.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\conflict-units.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\hover-exact.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\regional-macao.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\numbers-four-digit.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\numbers-header-en.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\numbers-header-fr.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\numbers-later.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\numbers-columns.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\numbers-conflict.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\numbers-unknown.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\review-scientific.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\review-columns.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\review-sep-upper.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\review-sep-case.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\smart-reverse.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\smart-languages.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\smart-extras.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\smart-duplicate-header.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\smart-odometer.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\smart-rollback.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\smart-duplicates.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\smart-symbol.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\trip-fleet.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\trip-match.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\trip-notes.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\log-clock.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\log-reset.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\log-dates.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\log-fleet.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\log-archive.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\log-invalid.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\log-languages.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\time-iso.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\time-twelve.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\time-gap.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\time-far.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\time-units.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\time-cache.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\time-swap.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\time-languages.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\view-limits.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\view-gap.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\view-period.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\view-aliases.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\share-prefs.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\share-privacy.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\share-numbers.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\share-filter.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\share-days.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\share-leap.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\share-languages.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\view-export.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\view-languages.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\trip-history.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\trip-invalid.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\trip-mixed.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\smart-dollar.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\smart-joined.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\smart-sep-conflict.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\smart-legacy-ja.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\smart-legacy-ko.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\smart-legacy-ru.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\smart-legacy-fr.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\smart-legacy-zh.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\smart-progress.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\review-sep-emoji.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\review-sep-equals.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\review-sep-letters.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\review-sep-symbol.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\review-sep-none.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\review-sep-none-semi.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\review-sep-lower.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\review-sep.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\review-sep-wide.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\review-sep-mixed.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\review-repeated.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\review-conflict.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\review-quote.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\review-formats.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\review-errors.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\review-tiny.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\review-multiline.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\amounts-compact.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\annotations-ja.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\annotations-ko.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\annotations-fr.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\annotations-de.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\annotations-es.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\annotations-ru.csv">
       <Filter>资源文件</Filter>
     </None>
     <None Include="..\test-big-numbers.csv">
       <Filter>资源文件</Filter>
     </None>
     <None Include="..\test-fullwidth.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\currency-fullwidth.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\currency-excel.csv">
+      <Filter>资源文件</Filter>
+    </None>
+    <None Include="..\tests\fixtures\currency-mixed-width.csv">
       <Filter>资源文件</Filter>
     </None>
     <None Include="..\test-large-numbers.csv">
@@ -50,7 +407,16 @@
     </None>
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="csv_review.inl">
+      <Filter>头文件</Filter>
+    </ClInclude>
     <ClInclude Include="fuel.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="language.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="rates.h">
       <Filter>头文件</Filter>
     </ClInclude>
   </ItemGroup>

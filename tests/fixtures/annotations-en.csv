@@ -1,0 +1,8 @@
+﻿Mileage,Amount
+100,50
+(60+40)（highway）,30(note)
+120(inaccurate),60
+130,65（void）
+140(note ERROR),70
+150,75(INVALID)
+160(???),80
